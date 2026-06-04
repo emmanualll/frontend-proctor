@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Proctor Monitor</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #f5f5f3;
+      --surface:   #ffffff;
+      --border:    rgba(0,0,0,0.10);
+      --text:      #1a1a18;
+      --muted:     #6b6b67;
+      --hint:      #9b9b96;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --danger-bg: #fcebeb;
+      --danger-fg: #a32d2d;
+      --danger-bd: #f09595;
+      --warn-bg:   #faeeda;
+      --warn-fg:   #854f0b;
+      --warn-bd:   #ef9f27;
+      --ok-bg:     #eaf3de;
+      --ok-fg:     #3b6d11;
+      --ok-bd:     #97c459;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg:        #1a1a18;
+        --surface:   #242422;
+        --border:    rgba(255,255,255,0.10);
+        --text:      #f0ede8;
+        --muted:     #9b9b96;
+        --hint:      #6b6b67;
+        --danger-bg: #501313;
+        --danger-fg: #f7c1c1;
+        --danger-bd: #a32d2d;
+        --warn-bg:   #412402;
+        --warn-fg:   #fac775;
+        --warn-bd:   #854f0b;
+        --ok-bg:     #173404;
+        --ok-fg:     #c0dd97;
+        --ok-bd:     #3b6d11;
+      }
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 0.5px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    header .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--ok-bd);
+      flex-shrink: 0;
+    }
+
+    header .dot.recording { background: #e24b4a; }
+
+    header h1 {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text);
+      flex: 1;
+    }
+
+    header .stat {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      gap: 0;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .left {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: hidden;
+    }
+
+    .video-wrap {
+      position: relative;
+      background: #000;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      border: 0.5px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .video-wrap video {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 56vh;
+      object-fit: contain;
+    }
+
+    .video-overlay {
+      position: absolute;
+      top: 10px; left: 10px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-pill {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      border: 0.5px solid var(--ok-bd);
+      transition: background 0.3s, color 0.3s;
+    }
+
+    .status-pill.active {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      border-color: var(--danger-bd);
+    }
+
+    .status-pill .pill-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--ok-bd);
+      flex-shrink: 0;
+    }
+
+    .status-pill.active .pill-dot {
+      background: var(--danger-fg);
+    }
+
+    .belief-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      border: 0.5px solid var(--border);
+      padding: 12px 14px;
+      flex-shrink: 0;
+    }
+
+    .belief-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .belief-label {
+      width: 110px;
+      font-size: 12px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .belief-bar-track {
+      flex: 1;
+      height: 4px;
+      background: var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .belief-bar-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: var(--ok-bd);
+      width: 0%;
+      transition: width 0.4s ease, background 0.3s;
+    }
+
+    .belief-bar-fill.warn  { background: var(--warn-bd); }
+    .belief-bar-fill.alert { background: var(--danger-bd); }
+
+    .belief-val {
+      width: 32px;
+      text-align: right;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+
+    .right {
+      border-left: 0.5px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .right-header {
+      padding: 12px 14px;
+      border-bottom: 0.5px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .right-header span {
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .badge-count {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      border: 0.5px solid var(--danger-bd);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 99px;
+    }
+
+    .incidents-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--hint);
+      padding: 40px;
+      text-align: center;
+    }
+
+    .empty-state i { font-size: 28px; }
+    .empty-state p { font-size: 13px; }
+
+    .incident-card {
+      border-radius: var(--radius-lg);
+      border: 0.5px solid var(--border);
+      /* overflow: hidden; */
+      background: var(--bg);
+    }
+
+    .incident-card.open {
+      border-color: var(--danger-bd);
+    }
+
+    .incident-card.closed {
+      border-color: var(--ok-bd);
+      opacity: 0.85;
+    }
+
+    .incident-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 11px;
+    }
+
+    .incident-icon {
+      width: 28px; height: 28px;
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+
+    .incident-icon.open {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+    }
+
+    .incident-icon.closed {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+    }
+
+    .incident-info { flex: 1; min-width: 0; }
+
+    .incident-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .incident-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .incident-badge {
+      font-size: 10px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 99px;
+      flex-shrink: 0;
+    }
+
+    .incident-badge.open {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      border: 0.5px solid var(--danger-bd);
+    }
+
+    .incident-badge.closed {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      border: 0.5px solid var(--ok-bd);
+    }
+
+    .incident-proof {
+      border-top: 0.5px solid var(--border);
+      position: relative;
+    }
+
+    .incident-proof canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .proof-label {
+      position: absolute;
+      bottom: 6px; right: 6px;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(0,0,0,0.55);
+      color: #fff;
+    }
+
+    .belief-chip {
+      position: absolute;
+      bottom: 6px; left: 6px;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(0,0,0,0.55);
+      color: #fff;
+    }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="dot recording" id="rec-dot"></div>
+  <h1>Proctor monitor</h1>
+  <span class="stat" id="header-stat">Waiting for webcam...</span>
+</header>
+
+<div class="layout">
+
+  <div class="left">
+    <div class="video-wrap">
+      <video id="video" autoplay playsinline muted></video>
+      <div class="video-overlay">
+        <div class="status-pill" id="pill-person">
+          <span class="pill-dot"></span>
+          <i class="ti ti-user" style="font-size:12px" aria-hidden="true"></i>
+          Person
+        </div>
+        <div class="status-pill" id="pill-multi">
+          <span class="pill-dot"></span>
+          <i class="ti ti-users" style="font-size:12px" aria-hidden="true"></i>
+          Multi-person
+        </div>
+        <div class="status-pill" id="pill-phone">
+          <span class="pill-dot"></span>
+          <i class="ti ti-device-mobile" style="font-size:12px" aria-hidden="true"></i>
+          Phone
+        </div>
+      </div>
+    </div>
+
+    <div class="belief-row">
+      <div class="belief-item">
+        <span class="belief-label">Person absent</span>
+        <div class="belief-bar-track">
+          <div class="belief-bar-fill" id="bar-person"></div>
+        </div>
+        <span class="belief-val" id="val-person">0.00</span>
+      </div>
+      <div class="belief-item">
+        <span class="belief-label">Multiple persons</span>
+        <div class="belief-bar-track">
+          <div class="belief-bar-fill" id="bar-multi"></div>
+        </div>
+        <span class="belief-val" id="val-multi">0.00</span>
+      </div>
+      <div class="belief-item">
+        <span class="belief-label">Phone visible</span>
+        <div class="belief-bar-track">
+          <div class="belief-bar-fill" id="bar-phone"></div>
+        </div>
+        <span class="belief-val" id="val-phone">0.00</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="right-header">
+      <span>Incidents</span>
+      <span class="badge-count" id="incident-count" style="display:none">0</span>
+    </div>
+    <div class="incidents-list" id="incidents-list">
+      <div class="empty-state" id="empty-state">
+        <i class="ti ti-shield-check" aria-hidden="true"></i>
+        <p>No incidents detected</p>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+import { updateSignals } from './risk-engine.js'
+<script type= "module">
+  import { updateSignals } from './risk-engine.js'
+  import './risk-engine.js'
+  const worker = new Worker("./worker.js");
+  const activeIncidents = new Map();
+  let totalIncidents = 0;
+
+  const TARGET_CAPTURE_FPS = 8;
+  const FRAME_INTERVAL_US  = 1_000_000 / TARGET_CAPTURE_FPS;
+
+  const SIGNAL_CONFIG = {
+    no_person_visible : {
+      label    : "Person absent",
+      pillId   : "pill-person",
+      barId    : "bar-person",
+      valId    : "val-person",
+      icon     : "ti-user-off"
+    },
+    multiple_persons  : {
+      label    : "Multiple persons",
+      pillId   : "pill-multi",
+      barId    : "bar-multi",
+      valId    : "val-multi",
+      icon     : "ti-users"
+    },
+    cell_phone_visible: {
+      label    : "Phone visible",
+      pillId   : "pill-phone",
+      barId    : "bar-phone",
+      valId    : "val-phone",
+      icon     : "ti-device-mobile"
+    }
+  };
+
+  function formatTs(microseconds) {
+    if (!microseconds) return "--:--";
+    const s   = Math.floor(microseconds / 1_000_000);
+    const m   = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`;
+  }
+
+  function setBeliefBar(barId, valId, belief) {
+    const bar = document.getElementById(barId);
+    const val = document.getElementById(valId);
+    if (!bar || !val) return;
+    const pct = Math.round(belief * 100);
+    bar.style.width = pct + "%";
+    bar.className = "belief-bar-fill" +
+      (belief > 0.65 ? " alert" : belief > 0.35 ? " warn" : "");
+    val.textContent = belief.toFixed(2);
+  }
+  window.setBeliefBar = setBeliefBar
+
+  function setPill(pillId, active) {
+    const pill = document.getElementById(pillId);
+    if (!pill) return;
+    pill.classList.toggle("active", active);
+  }
+  window.setPill = setPill
+
+  function updateIncidentCount() {
+    const el = document.getElementById("incident-count");
+    if (totalIncidents > 0) {
+      el.textContent = totalIncidents;
+      el.style.display = "inline";
+    }
+  }
+
+  function drawBitmapToCanvas(bitmap, canvas) {
+    if (!bitmap || !canvas) return;
+    canvas.width  = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+  }
+
+  function createIncidentCard(msg, isOpen) {
+    const cfg = SIGNAL_CONFIG[msg.name] || {};
+    const card = document.createElement("div");
+    card.className = `incident-card ${isOpen ? "open" : "closed"}`;
+    card.id = `card-${msg.id}`;
+
+    const head = document.createElement("div");
+    head.className = "incident-head";
+
+    const iconWrap = document.createElement("div");
+    iconWrap.className = `incident-icon ${isOpen ? "open" : "closed"}`;
+    iconWrap.innerHTML = `<i class="ti ${cfg.icon || "ti-alert-triangle"}" aria-hidden="true"></i>`;
+
+    const info = document.createElement("div");
+    info.className = "incident-info";
+    info.innerHTML = `
+      <div class="incident-name">${cfg.label || msg.name}</div>
+      <div class="incident-meta" id="meta-${msg.id}">
+        Started ${formatTs(msg.timestamp)}
+      </div>`;
+
+    const badge = document.createElement("span");
+    badge.className = `incident-badge ${isOpen ? "open" : "closed"}`;
+    badge.id = `badge-${msg.id}`;
+    badge.textContent = isOpen ? "active" : "closed";
+
+    head.appendChild(iconWrap);
+    head.appendChild(info);
+    head.appendChild(badge);
+    card.appendChild(head);
+
+    if (msg.proof) {
+      const proofWrap = document.createElement("div");
+      proofWrap.className = "incident-proof";
+
+      const canvas = document.createElement("canvas");
+      canvas.id = `proof-${msg.id}`;
+      drawBitmapToCanvas(msg.proof, canvas);
+
+      const label = document.createElement("span");
+      label.className = "proof-label";
+      label.textContent = isOpen ? "onset" : "best frame";
+
+      const beliefChip = document.createElement("span");
+      beliefChip.className = "belief-chip";
+      beliefChip.textContent = `belief ${msg.belief.toFixed(2)}`;
+
+      proofWrap.appendChild(canvas);
+      proofWrap.appendChild(label);
+      proofWrap.appendChild(beliefChip);
+      card.appendChild(proofWrap);
+    }
+
+    return card;
+  }
+  window.createIncidentCard = createIncidentCard
+
+  function closeIncidentCard(card, msg) {
+    card.className = "incident-card closed";
+
+    const iconWrap = card.querySelector(".incident-icon");
+    if (iconWrap) iconWrap.className = "incident-icon closed";
+
+    const badge = document.getElementById(`badge-${msg.id}`);
+    if (badge) {
+      badge.className = "incident-badge closed";
+      badge.textContent = "closed";
+    }
+
+    const meta = document.getElementById(`meta-${msg.id}`);
+    if (meta) {
+      meta.textContent =
+        `${formatTs(msg.startedAt)} — ${formatTs(msg.timestamp)}`;
+    }
+
+    if (msg.proof) {
+      const existingProof = card.querySelector(".incident-proof");
+
+      if (existingProof) {
+        const existingCanvas = existingProof.querySelector("canvas");
+        if (existingCanvas) drawBitmapToCanvas(msg.proof, existingCanvas);
+        const label = existingProof.querySelector(".proof-label");
+        if (label) label.textContent = "best frame";
+        const chip = existingProof.querySelector(".belief-chip");
+        if (chip) chip.textContent = `belief ${msg.belief.toFixed(2)}`;
+      } else {
+        const proofWrap = document.createElement("div");
+        proofWrap.className = "incident-proof";
+        const canvas = document.createElement("canvas");
+        drawBitmapToCanvas(msg.proof, canvas);
+        const label = document.createElement("span");
+        label.className = "proof-label";
+        label.textContent = "best frame";
+        const chip = document.createElement("span");
+        chip.className = "belief-chip";
+        chip.textContent = `belief ${msg.belief.toFixed(2)}`;
+        proofWrap.appendChild(canvas);
+        proofWrap.appendChild(label);
+        proofWrap.appendChild(chip);
+        card.appendChild(proofWrap);
+      }
+    }
+  }
+  window.closeIncidentCard = closeIncidentCard
+
+  worker.onmessage = (e) => {
+    const msg = e.data;
+
+    if (msg.type === "stats") {
+      document.getElementById("header-stat").textContent =
+        `${msg.transferredFrames} frames · ${msg.processedFrames} processed`;
+      return;
+    }
+
+    if (msg.type === "belief") {
+      const cfg = SIGNAL_CONFIG[msg.name];
+      if (cfg) setBeliefBar(cfg.barId, cfg.valId, msg.belief);
+      return;
+    }
+    if (msg.type === "update") {
+        updateSignals(msg.results)
+    }
+
+    if (msg.type !== "signal") return;
+
+    const cfg = SIGNAL_CONFIG[msg.name] || {};
+
+    if (msg.state === true) {
+      totalIncidents++;
+      updateIncidentCount();
+      setPill(cfg.pillId, true);
+
+      activeIncidents.set(msg.id, {
+        id        : msg.id,
+        name      : msg.name,
+        startedAt : msg.timestamp
+      });
+
+      const list  = document.getElementById("incidents-list");
+      const empty = document.getElementById("empty-state");
+      if (empty) empty.remove();
+
+      const card = createIncidentCard(msg, true);
+      list.insertBefore(card, list.firstChild);
+
+    } else {
+      setPill(cfg.pillId, false);
+
+      const incident = activeIncidents.get(msg.id);
+      if (!incident) return;
+
+      const card = document.getElementById(`card-${msg.id}`);
+      if (card) {
+        closeIncidentCard(card, { ...incident, ...msg });
+      }
+
+      activeIncidents.delete(msg.id);
+    }
+  };
+
+  async function start() {
+    document.getElementById("header-stat").textContent = "Requesting webcam...";
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480 }
+    });
+
+    const video = document.getElementById("video");
+    video.srcObject = stream;
+    await video.play();
+
+    document.getElementById("header-stat").textContent = "Live";
+    document.getElementById("rec-dot").classList.add("recording");
+
+    const [track] = stream.getVideoTracks();
+    const processor = new MediaStreamTrackProcessor({ track });
+    const reader = processor.readable.getReader();
+
+    let lastSentTs = 0;
+    let receivedFrames = 0;
+    let transferredFrames = 0;
+    let droppedFrames = 0;
+
+    setInterval(() => {
+      document.getElementById("header-stat").textContent =
+        `${transferredFrames} sent · ${droppedFrames} dropped`;
+    }, 3000);
+
+    async function frameLoop() {
+      while (true) {
+        const { value: frame, done } = await reader.read();
+        if (done) break;
+
+        receivedFrames++;
+        const ts = frame.timestamp;
+
+        if (ts - lastSentTs < FRAME_INTERVAL_US) {
+          droppedFrames++;
+          frame.close();
+          continue;
+        }
+
+        lastSentTs = ts;
+        transferredFrames++;
+
+        worker.postMessage(
+          { type: "frame", frame, timestamp: ts },
+          [frame]
+        );
+      }
+    }
+
+    frameLoop();
+  }
+
+  start().catch(err => {
+    document.getElementById("header-stat").textContent = "Camera error: " + err.message;
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,550 @@
+
+importScripts("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/ort.min.js");
+
+ort.env.wasm.numThreads = 1;
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/";
+
+let session = null;
+let PROCESS_FPS = 5;
+let minIntervalUs = 1_000_000 / PROCESS_FPS;
+let lastProcessedTs = 0;
+let latestFrame = null;
+let latestTimestamp = 0;
+let processing = false;
+const metrics = {
+    received: 0,
+    processed: 0,
+    overwritten: 0,
+
+    preprocessMs: [],
+    inferenceMs: [],
+    decodeMs: [],
+    totalMs: [],
+    frameAgeMs: []
+};
+let receivedFrames = 0;
+let overwrittenFrames = 0;
+let processedFrames = 0;
+
+async function loadModel() {
+    session = await ort.InferenceSession.create(
+        "/static-files/yolov8s-nonms.onnx",
+        {
+            executionProviders: ["webgpu"]
+        }
+    );
+
+    postMessage("YOLOv8 model loaded");
+}
+
+loadModel().catch((err) => console.error(err));;
+
+const labels = [
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
+    "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack",
+    "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball",
+    "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket",
+    "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake",
+    "chair", "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop",
+    "mouse", "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink",
+    "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush"
+];
+
+
+const MODEL_SIZE = 640;
+
+const canvas = new OffscreenCanvas(
+    MODEL_SIZE,
+    MODEL_SIZE
+);
+
+const ctx = canvas.getContext("2d", {
+    willReadFrequently: true
+});
+
+const inputBuffer = new Float32Array(
+    3 * MODEL_SIZE * MODEL_SIZE
+);
+
+
+self.onmessage = (e) => {
+
+    const data = e.data;
+
+    if (data.type !== "frame") return;
+
+    receivedFrames++;
+    metrics.received++;
+
+    const incomingFrame = data.frame;
+    const ts = incomingFrame.timestamp;
+
+    if (ts - lastProcessedTs < minIntervalUs) {
+        metrics.overwritten++;
+        overwrittenFrames++;
+        incomingFrame.close();
+        return;
+    }
+
+    if (latestFrame) {
+        overwrittenFrames++;
+        metrics.overwritten++;
+        latestFrame.close();
+    }
+
+    latestFrame = incomingFrame;
+    latestTimestamp = ts;
+    lastProcessedTs = ts;
+};
+
+
+function decodeYOLO(output, labels, confThreshold = 0.25) {
+
+    const data = output.data;
+    const [_, channels, numBoxes] = output.dims;
+
+    const results = [];
+
+    for (let i = 0; i < numBoxes; i++) {
+
+        const x = data[0 * numBoxes + i];
+        const y = data[1 * numBoxes + i];
+        const w = data[2 * numBoxes + i];
+        const h = data[3 * numBoxes + i];
+
+        let bestClass = -1;
+        let bestScore = 0;
+
+        for (let c = 4; c < channels; c++) {
+
+            const score = data[c * numBoxes + i];
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestClass = c - 4;
+            }
+        }
+
+        if (bestScore >= confThreshold) {
+
+            results.push({
+                class: labels[bestClass],
+                score: bestScore,
+
+                box: {
+                    x1: x - w / 2,
+                    y1: y - h / 2,
+                    x2: x + w / 2,
+                    y2: y + h / 2
+                }
+            });
+        }
+    }
+
+    return results;
+}
+
+
+function iou(a, b) {
+
+    const x1 = Math.max(a.x1, b.x1);
+    const y1 = Math.max(a.y1, b.y1);
+    const x2 = Math.min(a.x2, b.x2);
+    const y2 = Math.min(a.y2, b.y2);
+
+    const inter =
+        Math.max(0, x2 - x1) *
+        Math.max(0, y2 - y1);
+
+    const areaA =
+        (a.x2 - a.x1) *
+        (a.y2 - a.y1);
+
+    const areaB =
+        (b.x2 - b.x1) *
+        (b.y2 - b.y1);
+
+    return inter / (areaA + areaB - inter);
+}
+
+function nms(detections, iouThreshold = 0.45) {
+
+    detections.sort((a, b) => b.score - a.score);
+
+    const kept = [];
+
+    while (detections.length) {
+
+        const current = detections.shift();
+
+        kept.push(current);
+
+        detections = detections.filter(d =>
+            iou(current.box, d.box) < iouThreshold
+        );
+    }
+    return kept;
+}
+
+
+
+function safeClose(frame) {
+    try {
+        frame?.close();
+    } catch (e) {
+    }
+}
+
+function logStats() {
+
+    postMessage({
+        type: "stats",
+        receivedFrames,
+        overwrittenFrames,
+        processedFrames
+    });
+}
+
+setInterval(logStats, 15000);
+
+
+
+async function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function preprocess(frame) {
+    const iw = frame.displayWidth;
+    const ih = frame.displayHeight;
+
+    const snapshotBitmap = await createImageBitmap(frame);
+
+    const scale = Math.min(
+        MODEL_SIZE / iw,
+        MODEL_SIZE / ih
+    );
+
+    const nw = Math.round(iw * scale);
+    const nh = Math.round(ih * scale);
+    const dx = (MODEL_SIZE - nw) / 2;
+    const dy = (MODEL_SIZE - nh) / 2;
+
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+
+    ctx.drawImage(
+        frame,
+        dx,
+        dy,
+        nw,
+        nh
+    );
+
+    const imageData = ctx.getImageData(
+        0,
+        0,
+        MODEL_SIZE,
+        MODEL_SIZE
+    );
+
+    const data = imageData.data;
+
+    let p = 0;
+
+    for (let y = 0; y < MODEL_SIZE; y++) {
+        for (let x = 0; x < MODEL_SIZE; x++) {
+            const idx = (y * MODEL_SIZE + x) * 4;
+
+            inputBuffer[p] =
+                data[idx] / 255;
+
+            inputBuffer[p + MODEL_SIZE * MODEL_SIZE] =
+                data[idx + 1] / 255;
+
+            inputBuffer[p + 2 * MODEL_SIZE * MODEL_SIZE] =
+                data[idx + 2] / 255;
+
+            p++;
+        }
+    }
+
+    return {
+        tensor: new ort.Tensor(
+            "float32",
+            inputBuffer,
+            [1, 3, MODEL_SIZE, MODEL_SIZE]
+        ),
+        meta: { dx, dy, scale, timestamp: frame.timestamp },
+        snapshotBitmap
+    };
+}
+
+
+function avg(arr) {
+    if (!arr.length) return 0;
+
+    return (
+        arr.reduce((a, b) => a + b, 0)
+        / arr.length
+    );
+}
+
+function resetMetrics() {
+
+    metrics.received = 0;
+    metrics.processed = 0;
+    metrics.overwritten = 0;
+
+    metrics.preprocessMs.length = 0;
+    metrics.inferenceMs.length = 0;
+    metrics.decodeMs.length = 0;
+    metrics.totalMs.length = 0;
+    metrics.frameAgeMs.length = 0;
+}
+
+const CONFIG = {
+    HIGH_THRESHOLD: 0.70,
+    LOW_THRESHOLD: 0.45,
+    MAX_EVIDENCE: 10.0,
+    DECAY_FACTOR: 0.80,
+    ACCUM_WEIGHT: 2.5,
+    CONF_SMOOTH_ALPHA: 0.4,
+    THRESHOLDS: {
+        YELLOW_ENTER: 4.0,
+        RED_ENTER: 7.5,
+        RED_EXIT: 5.0,
+        YELLOW_EXIT: 2.0,
+    }
+};
+
+class ConditionTracker {
+    constructor(name, signalFn) {
+        this.name = name;
+        this.signalFn = signalFn;
+        this.evidence = 0;
+        this.state = 'OK';
+        this.smoothedConf = {};
+        this.lastFrameTime = null;
+    }
+
+    update(detections, now) {
+        const dt = this.lastFrameTime ? (now - this.lastFrameTime) / 1000 : 1 / 3;
+        const frameWeight = (1 / 3) / dt; // normalized to 3 FPS baseline
+        this.lastFrameTime = now;
+
+        // Update smoothed confidences
+        const seen = new Set();
+        for (const det of detections) {
+            seen.add(det.class);
+            const prev = this.smoothedConf[det.class] ?? det.score;
+            this.smoothedConf[det.class] =
+                CONFIG.CONF_SMOOTH_ALPHA * det.score +
+                (1 - CONFIG.CONF_SMOOTH_ALPHA) * prev;
+        }
+        for (const cls of Object.keys(this.smoothedConf)) {
+            if (!seen.has(cls)) this.smoothedConf[cls] *= 0.6;
+        }
+
+        const signal = this.signalFn(detections, this.smoothedConf);
+
+        this.evidence = Math.min(CONFIG.MAX_EVIDENCE, Math.max(0,
+            this.evidence * Math.pow(CONFIG.DECAY_FACTOR, frameWeight) +
+            signal * CONFIG.ACCUM_WEIGHT * frameWeight
+        ));
+
+        this.state = this._nextState(this.evidence, this.state);
+        return this.state;
+    }
+
+    _nextState(ev, cur) {
+        const T = CONFIG.THRESHOLDS;
+        if (cur === 'OK') {
+            if (ev >= T.RED_ENTER) return 'RED';
+            if (ev >= T.YELLOW_ENTER) return 'YELLOW';
+            return 'OK';
+        }
+        if (cur === 'YELLOW') {
+            if (ev >= T.RED_ENTER) return 'RED';
+            if (ev >= T.YELLOW_EXIT) return 'YELLOW';
+            return 'OK';
+        }
+        // RED
+        if (ev >= T.RED_EXIT) return 'RED';
+        if (ev >= T.YELLOW_EXIT) return 'YELLOW';
+        return 'OK';
+    }
+}
+
+// Signal functions
+const personMissingSignal = (dets, smoothed) => {
+    const conf = smoothed['person'] ?? 0;
+    if (conf >= CONFIG.HIGH_THRESHOLD) return 0.0;
+    if (conf >= CONFIG.LOW_THRESHOLD) return 0.5;
+    return 1.0; // nobody visible
+};
+
+const extraPersonSignal = (dets, smoothed) => {
+  const persons = dets.filter(d => d.class === 'person');
+  const highConf = persons.filter(d => d.score >= CONFIG.HIGH_THRESHOLD);
+  if (highConf.length >= 2) return 1.0;
+  return 0.0;
+};
+
+const phoneSignal = (dets, smoothed) => {
+  const phoneDets = dets.filter(d => {
+    if (d.class !== 'cell phone') return false
+
+    const bw = d.box.x2 - d.box.x1
+    const bh = d.box.y2 - d.box.y1
+
+    // if touches edge, keep it regardless of aspect ratio
+    const touchesEdge = d.box.x1 < 10 || d.box.y1 < 10 || 
+                        d.box.x2 > 630 || d.box.y2 > 630
+    if (touchesEdge) return true
+
+    const ratio = bw / bh
+    const isPortrait  = ratio > 0.20 && ratio < 0.75
+    const isLandscape = ratio > 1.5  && ratio < 2.2
+    return isPortrait || isLandscape
+  })
+
+  if (phoneDets.length === 0) return 0.0
+
+  const conf = smoothed['cell phone'] ?? 0
+  if (conf >= CONFIG.HIGH_THRESHOLD) return 1.0
+  if (conf >= CONFIG.LOW_THRESHOLD) return 0.5
+  return 0.0
+}
+
+// Main monitor
+const trackers = [
+    new ConditionTracker('PERSON_MISSING', personMissingSignal),
+    new ConditionTracker('EXTRA_PERSON', extraPersonSignal),
+    new ConditionTracker('PHONE', phoneSignal),
+];
+
+function onDetectionFrame(detections) {
+    const now = performance.now();
+    const results = trackers.map(t => ({
+        condition: t.name,
+        state: t.update(detections, now),
+        evidence: t.evidence,
+    }));
+    const overall = results.some(r => r.state === 'RED') ? 'RED'
+        : results.some(r => r.state === 'YELLOW') ? 'YELLOW'
+            : 'OK';
+    return { results, overall, type: "update" };
+}
+
+async function startProcessing() {
+    if (processing) {
+        return;
+    }
+    processing = true;
+    const intervalRef = setInterval(() => {
+
+        console.debug("[PIPELINE]", {
+
+            receivedFPS:
+                (metrics.received / 5).toFixed(1),
+
+            processedFPS:
+                (metrics.processed / 5).toFixed(1),
+
+            overwrittenFPS:
+                (metrics.overwritten / 5).toFixed(1),
+
+            preprocessMs:
+                avg(metrics.preprocessMs).toFixed(1),
+
+            inferenceMs:
+                avg(metrics.inferenceMs).toFixed(1),
+
+            decodeMs:
+                avg(metrics.decodeMs).toFixed(1),
+
+            totalMs:
+                avg(metrics.totalMs).toFixed(1),
+
+            frameAgeMs:
+                avg(metrics.frameAgeMs).toFixed(1)
+
+        });
+
+        resetMetrics();
+
+    }, 5000);
+
+    while (true) {
+        if (!session) {
+            await sleep(100);
+            continue;
+        }
+
+        if (!latestFrame) {
+            await sleep(5);
+            continue;
+        }
+        const frame = latestFrame;
+
+        latestFrame = null;
+
+        try {
+            processedFrames++;
+            metrics.processed++;
+
+            const start = performance.now();
+
+            const ageMs = (start - (frame.timestamp / 1000)).toFixed(1);
+
+            console.debug("[worker processing]", { timestamp: frame.timestamp, ageMs });
+
+            const t0 = performance.now();
+
+            const { tensor, meta, snapshotBitmap } = await preprocess(frame);
+
+            const t1 = performance.now();
+
+            safeClose(frame);
+
+            const results = await session.run({ images: tensor });
+
+            const t2 = performance.now();
+
+            const output = results[Object.keys(results)[0]];
+            const detections = nms(decodeYOLO(output, labels));
+
+            const t3 = performance.now();
+            metrics.preprocessMs.push(t1 - t0);
+            metrics.inferenceMs.push(t2 - t1);
+            metrics.decodeMs.push(t3 - t2);
+            metrics.totalMs.push(t3 - t0);
+
+            metrics.frameAgeMs.push(ageMs);
+
+            
+            snapshotBitmap.close();
+            // OPTIONAL LOG
+            postMessage(onDetectionFrame(detections));
+
+
+        } catch (err) {
+
+            postMessage({
+                type: "error",
+                error: err.message
+            });
+
+        }
+
+    }
+    processing = false
+    clearInterval(intervalRef);
+
+
+
+}
+
+startProcessing().catch((err) => console.error(err));
