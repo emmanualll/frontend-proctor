@@ -5,8 +5,20 @@ ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/";
 
 let session = null;
-let PROCESS_FPS = 5;
+let PROCESS_FPS = 2;
 let minIntervalUs = 1_000_000 / PROCESS_FPS;
+
+function updateProcessFPS(level) {
+    const fpsMap = {
+        low: 2,
+        medium: 4,
+        high: 6,
+        critical: 8
+    }
+    PROCESS_FPS = fpsMap[level] || 2
+    minIntervalUs = 1_000_000 / PROCESS_FPS
+    console.log("FPS updated to:", PROCESS_FPS)
+}
 let lastProcessedTs = 0;
 let latestFrame = null;
 let latestTimestamp = 0;
@@ -28,13 +40,11 @@ let processedFrames = 0;
 
 async function loadModel() {
     session = await ort.InferenceSession.create(
-        "/static-files/yolov8s-nonms.onnx",
-        {
-            executionProviders: ["webgpu"]
-        }
+    "/static-files/yolo26s.onnx",
+    { executionProviders: ["webgpu"] }
     );
 
-    postMessage("YOLOv8 model loaded");
+    postMessage("YOLOv26 model loaded");
 }
 
 loadModel().catch((err) => console.error(err));;
@@ -72,6 +82,11 @@ const inputBuffer = new Float32Array(
 self.onmessage = (e) => {
 
     const data = e.data;
+
+    if (data.type === 'riskLevel') {
+        updateProcessFPS(data.level)
+        return
+    }
 
     if (data.type !== "frame") return;
 
@@ -146,6 +161,30 @@ function decodeYOLO(output, labels, confThreshold = 0.25) {
     return results;
 }
 
+ function decodeYOLO26(output, labels, confThreshold = 0.25) {
+    const data = output.data
+    const numBoxes = output.dims[1]
+    const results = []
+
+    for (let i = 0; i < numBoxes; i++) {
+        const x1 = data[i * 6 + 0]
+        const y1 = data[i * 6 + 1]
+        const x2 = data[i * 6 + 2]
+        const y2 = data[i * 6 + 3]
+        const conf = data[i * 6 + 4]
+        const classId = Math.round(data[i * 6 + 5])
+
+        if (conf >= confThreshold) {
+            results.push({
+                class: labels[classId] || "unknown",
+                score: conf,
+                box: { x1, y1, x2, y2 }
+            })
+        }
+    }
+
+    return results
+}
 
 function iou(a, b) {
 
@@ -344,7 +383,7 @@ class ConditionTracker {
                 (1 - CONFIG.CONF_SMOOTH_ALPHA) * prev;
         }
         for (const cls of Object.keys(this.smoothedConf)) {
-            if (!seen.has(cls)) this.smoothedConf[cls] *= 0.6;
+            if (!seen.has(cls)) this.smoothedConf[cls] *= this.confDecay || 0.6;
         }
 
         const signal = this.signalFn(detections, this.smoothedConf);
@@ -389,10 +428,17 @@ const extraPersonSignal = (dets, smoothed) => {
   const persons = dets.filter(d => d.class === 'person');
   const highConf = persons.filter(d => d.score >= CONFIG.HIGH_THRESHOLD);
   if (highConf.length >= 2) return 1.0;
+  
+  // partial person — low confidence but consistently there
+  const partialConf = persons.filter(d => d.score >= 0.45 && d.score < CONFIG.HIGH_THRESHOLD);
+  if (partialConf.length >= 1) return 0.5;
+  
   return 0.0;
 };
 
 const phoneSignal = (dets, smoothed) => {
+    console.log("all detections:", dets.map(d => d.class + " " + d.score.toFixed(2)))
+
   const phoneDets = dets.filter(d => {
     if (d.class !== 'cell phone') return false
 
@@ -422,8 +468,28 @@ const phoneSignal = (dets, smoothed) => {
 const trackers = [
     new ConditionTracker('PERSON_MISSING', personMissingSignal),
     new ConditionTracker('EXTRA_PERSON', extraPersonSignal),
-    new ConditionTracker('PHONE', phoneSignal),
+    new ConditionTracker('PHONE', phoneSignal, 0.85),
 ];
+
+function getZone(box) {
+    const cx = (box.x1 + box.x2) / 2
+    const cy = (box.y1 + box.y2) / 2
+    
+    const zones = []
+        if (box.x1 < 80) zones.push("left")
+    else if (box.x2 > 560) zones.push("right")
+    else if (cx < 160) zones.push("left")
+    else if (cx > 480) zones.push("right")
+    
+    if (box.y1 < 80) zones.push("top")
+    else if (box.y2 > 560) zones.push("bottom")
+    else if (cy < 160) zones.push("top")
+    else if (cy > 480) zones.push("bottom")
+    
+    if (zones.length === 0) zones.push("center")
+    
+    return zones.join("-")
+}
 
 function onDetectionFrame(detections) {
     const now = performance.now();
@@ -432,10 +498,27 @@ function onDetectionFrame(detections) {
         state: t.update(detections, now),
         evidence: t.evidence,
     }));
+
+    const phoneRawConf = detections
+    .filter(d => d.class === 'cell phone')
+    .reduce((max, d) => Math.max(max, d.score), 0)
+
+    const phoneDet = detections.find(d => d.class === 'cell phone')
+    const phoneZone = phoneDet ? getZone(phoneDet.box) : null
+
+    const persons = detections.filter(d => d.class === 'person')
+    const personZones = persons.map(d => getZone(d.box))
+
+    const personBox = detections.find(d => d.class === 'person' && d.score > 0.5)?.box || null
+ 
     const overall = results.some(r => r.state === 'RED') ? 'RED'
         : results.some(r => r.state === 'YELLOW') ? 'YELLOW'
             : 'OK';
-    return { results, overall, type: "update" };
+    
+    const rawPersonCount = detections.filter(d => d.class === 'person' && d.score > 0.5).length
+
+
+    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount } 
 }
 
 async function startProcessing() {
@@ -514,8 +597,7 @@ async function startProcessing() {
             const t2 = performance.now();
 
             const output = results[Object.keys(results)[0]];
-            const detections = nms(decodeYOLO(output, labels));
-
+            const detections = decodeYOLO26(output, labels);
             const t3 = performance.now();
             metrics.preprocessMs.push(t1 - t0);
             metrics.inferenceMs.push(t2 - t1);

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <title>Proctor Monitor</title>
@@ -7,141 +7,405 @@
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+    /* ─── DESIGN TOKENS ─── */
     :root {
-      --bg:        #f5f5f3;
-      --surface:   #ffffff;
-      --border:    rgba(0,0,0,0.10);
-      --text:      #1a1a18;
-      --muted:     #6b6b67;
-      --hint:      #9b9b96;
+      --bg-base:      #0a0a0b;
+      --bg-surface:   #111113;
+      --bg-raised:    #1a1a1f;
+      --bg-hover:     #222228;
+      --border:       rgba(255,255,255,0.07);
+      --border-mid:   rgba(255,255,255,0.12);
+      --text:         #e8e8ec;
+      --text-sub:     #8888a0;
+      --text-muted:   #4a4a5a;
+      --accent:       #3b82f6;
+      --accent-dim:   rgba(59,130,246,0.15);
+
+      --risk-low:    #22c55e;
+      --risk-amber:  #f59e0b;
+      --risk-high:   #ef4444;
+      --risk-crit:   #ff2222;
+
+      --danger-bg:  rgba(239,68,68,0.12);
+      --danger-fg:  #fca5a5;
+      --danger-bd:  #ef4444;
+      --warn-bg:    rgba(245,158,11,0.12);
+      --warn-fg:    #fcd34d;
+      --warn-bd:    #f59e0b;
+      --ok-bg:      rgba(34,197,94,0.12);
+      --ok-fg:      #86efac;
+      --ok-bd:      #22c55e;
+      --critical-bg:   rgba(239,68,68,0.15);
+      --critical-fg:   #fca5a5;
+      --critical-bd:   #ef4444;
+      --device-bg:     rgba(245,158,11,0.12);
+      --device-fg:     #fcd34d;
+      --device-bd:     #f59e0b;
+      --presence-bg:   rgba(59,130,246,0.12);
+      --presence-fg:   #93c5fd;
+      --presence-bd:   #3b82f6;
+      --behavioral-bg: rgba(34,197,94,0.12);
+      --behavioral-fg: #86efac;
+      --behavioral-bd: #22c55e;
+      --anomaly-bg:    rgba(107,114,128,0.12);
+      --anomaly-fg:    #d1d5db;
+      --anomaly-bd:    #6b7280;
+
+      --radius-sm: 5px;
       --radius-md: 8px;
       --radius-lg: 12px;
-      --danger-bg: #fcebeb;
-      --danger-fg: #a32d2d;
-      --danger-bd: #f09595;
-      --warn-bg:   #faeeda;
-      --warn-fg:   #854f0b;
-      --warn-bd:   #ef9f27;
-      --ok-bg:     #eaf3de;
-      --ok-fg:     #3b6d11;
-      --ok-bd:     #97c459;
+      --font-ui:   system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
     }
 
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg:        #1a1a18;
-        --surface:   #242422;
-        --border:    rgba(255,255,255,0.10);
-        --text:      #f0ede8;
-        --muted:     #9b9b96;
-        --hint:      #6b6b67;
-        --danger-bg: #501313;
-        --danger-fg: #f7c1c1;
-        --danger-bd: #a32d2d;
-        --warn-bg:   #412402;
-        --warn-fg:   #fac775;
-        --warn-bd:   #854f0b;
-        --ok-bg:     #173404;
-        --ok-fg:     #c0dd97;
-        --ok-bd:     #3b6d11;
-      }
+    [data-theme="light"] {
+      --bg-base:    #f5f5f3;
+      --bg-surface: #fafaf9;
+      --bg-raised:  #ffffff;
+      --bg-hover:   #f0f0ee;
+      --border:     rgba(0,0,0,0.07);
+      --border-mid: rgba(0,0,0,0.12);
+      --text:       #111113;
+      --text-sub:   #5a5a6a;
+      --text-muted: #a0a0b0;
+      --accent:     #2563eb;
+      --accent-dim: rgba(37,99,235,0.10);
+      --danger-bg:  rgba(239,68,68,0.08);
+      --danger-fg:  #b91c1c;
+      --danger-bd:  #ef4444;
+      --warn-bg:    rgba(245,158,11,0.08);
+      --warn-fg:    #92400e;
+      --warn-bd:    #f59e0b;
+      --ok-bg:      rgba(34,197,94,0.08);
+      --ok-fg:      #15803d;
+      --ok-bd:      #22c55e;
+      --critical-bg:   rgba(239,68,68,0.10);
+      --critical-fg:   #b91c1c;
+      --critical-bd:   #ef4444;
+      --device-bg:     rgba(245,158,11,0.10);
+      --device-fg:     #92400e;
+      --device-bd:     #f59e0b;
+      --presence-bg:   rgba(37,99,235,0.08);
+      --presence-fg:   #1d4ed8;
+      --presence-bd:   #3b82f6;
+      --behavioral-bg: rgba(34,197,94,0.08);
+      --behavioral-fg: #15803d;
+      --behavioral-bd: #22c55e;
+      --anomaly-bg:    rgba(107,114,128,0.08);
+      --anomaly-fg:    #374151;
+      --anomaly-bd:    #6b7280;
     }
+
+    html, body { height: 100%; overflow: hidden; }
 
     body {
-      background: var(--bg);
+      background: var(--bg-base);
       color: var(--text);
-      font-family: system-ui, sans-serif;
-      font-size: 14px;
-      height: 100vh;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.4;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
     }
 
+    ::-webkit-scrollbar { width: 3px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-mid); border-radius: 2px; }
+
+    /* ─── HEADER ─── */
     header {
+      height: 48px;
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 0 18px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      position: relative;
+      z-index: 10;
+    }
+
+    .header-left {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 12px 20px;
-      background: var(--surface);
-      border-bottom: 0.5px solid var(--border);
-      flex-shrink: 0;
     }
 
-    header .dot {
-      width: 8px; height: 8px;
-      border-radius: 50%;
-      background: var(--ok-bd);
-      flex-shrink: 0;
-    }
-
-    header .dot.recording { background: #e24b4a; }
-
-    header h1 {
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--text);
-      flex: 1;
-    }
-
-    header .stat {
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .layout {
+    .logo-mark {
+      width: 22px; height: 22px;
+      background: var(--accent);
+      border-radius: 5px;
       display: grid;
-      grid-template-columns: 1fr 360px;
-      gap: 0;
-      flex: 1;
-      overflow: hidden;
+      place-items: center;
+      flex-shrink: 0;
     }
 
-    .left {
-      padding: 16px;
+    .logo-mark svg { width: 12px; height: 12px; fill: white; }
+
+    .app-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--text);
+      text-transform: uppercase;
+    }
+
+    .hdr-divider {
+      width: 1px; height: 16px;
+      background: var(--border-mid);
+    }
+
+    #rec-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      flex-shrink: 0;
+      transition: background 0.3s;
+    }
+
+    #rec-dot.recording {
+      background: var(--risk-high);
+      box-shadow: 0 0 0 3px rgba(239,68,68,0.2);
+      animation: pdot 2s infinite;
+    }
+
+    @keyframes pdot {
+      0%,100% { box-shadow: 0 0 0 3px rgba(239,68,68,0.2); }
+      50%      { box-shadow: 0 0 0 5px rgba(239,68,68,0.05); }
+    }
+
+    /* Risk score */
+    .risk-center {
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      overflow: hidden;
+      align-items: center;
+      gap: 0;
     }
 
-    .video-wrap {
-      position: relative;
-      background: #000;
-      border-radius: var(--radius-lg);
+    .risk-label {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .risk-number {
+      font-family: var(--font-mono);
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      transition: color 0.5s ease;
+      color: var(--risk-low);
+      letter-spacing: -0.02em;
+    }
+
+    .risk-number.amber    { color: var(--risk-amber); }
+    .risk-number.high     { color: var(--risk-high); }
+    .risk-number.critical { color: var(--risk-crit); animation: critpulse 1.2s infinite; }
+
+    @keyframes critpulse {
+      0%,100% { opacity: 1; }
+      50%     { opacity: 0.55; }
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 12px;
+    }
+
+    #header-stat {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+
+    .theme-toggle {
+      width: 28px; height: 28px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-mid);
+      background: var(--bg-raised);
+      color: var(--text-sub);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      transition: background 0.2s, color 0.2s;
+    }
+
+    .theme-toggle:hover { background: var(--bg-hover); color: var(--text); }
+
+    /* ─── MAIN LAYOUT ─── */
+    .layout {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 220px 1fr 280px;
+      transition: grid-template-columns 0.25s cubic-bezier(0.4,0,0.2,1);
+    }
+
+    .layout.camera-expanded {
+      grid-template-columns: 0px 1fr 280px;
+    }
+
+    .layout.camera-expanded .col-signals {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* ─── LEFT COLUMN ─── */
+    .col-signals {
+      border-right: 1px solid var(--border);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
       overflow: hidden;
-      border: 0.5px solid var(--border);
+      transition: opacity 0.2s;
+    }
+
+    .col-header {
+      padding: 10px 14px 9px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       flex-shrink: 0;
     }
 
-    .video-wrap video {
-      display: block;
-      width: 100%;
-      height: auto;
-      max-height: 56vh;
-      object-fit: contain;
+    .col-title {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-muted);
     }
 
-    .video-overlay {
-      position: absolute;
-      top: 10px; left: 10px;
+    .signal-cards {
+      padding: 9px;
       display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .signal-card {
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      transition: border-color 0.25s, background 0.25s;
+    }
+
+    .signal-card.active {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    .signal-card-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .signal-icon {
+      width: 24px; height: 24px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-hover);
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      color: var(--text-sub);
+      flex-shrink: 0;
+      transition: background 0.25s, color 0.25s;
+    }
+
+    .signal-card.active .signal-icon {
+      background: var(--accent-dim);
+      color: var(--accent);
+    }
+
+    .signal-name {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-sub);
+      flex: 1;
+    }
+
+    .signal-card.active .signal-name { color: var(--text); }
+
+    .signal-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+    }
+
+    .signal-card.active .signal-val { color: var(--accent); }
+
+    .signal-bar-track {
+      height: 3px;
+      background: var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .signal-bar-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: var(--accent);
+      width: 0%;
+      transition: width 0.4s cubic-bezier(0.4,0,0.2,1), background 0.3s;
+    }
+
+    .signal-bar-fill.warn  { background: var(--risk-amber); }
+    .signal-bar-fill.alert { background: var(--risk-high); }
+
+    /* Alias for JS-set className */
+    .belief-bar-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: var(--accent);
+      width: 0%;
+      transition: width 0.4s cubic-bezier(0.4,0,0.2,1), background 0.3s;
+    }
+    .belief-bar-fill.warn  { background: var(--risk-amber); }
+    .belief-bar-fill.alert { background: var(--risk-high); }
+    .belief-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+    }
+
+    .pills-section {
+      padding: 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
     }
 
     .status-pill {
       display: flex;
       align-items: center;
-      gap: 5px;
-      padding: 4px 10px;
-      border-radius: 99px;
+      gap: 7px;
+      padding: 7px 10px;
+      border-radius: var(--radius-md);
       font-size: 11px;
-      font-weight: 500;
-      background: var(--ok-bg);
-      color: var(--ok-fg);
-      border: 0.5px solid var(--ok-bd);
-      transition: background 0.3s, color 0.3s;
+      background: var(--bg-raised);
+      color: var(--text-sub);
+      border: 1px solid var(--border);
+      transition: all 0.25s ease;
     }
 
     .status-pill.active {
@@ -150,206 +414,427 @@
       border-color: var(--danger-bd);
     }
 
-    .status-pill .pill-dot {
+    .pill-dot {
       width: 6px; height: 6px;
       border-radius: 50%;
-      background: var(--ok-bd);
+      background: var(--text-muted);
       flex-shrink: 0;
+      transition: background 0.25s;
     }
 
     .status-pill.active .pill-dot {
       background: var(--danger-fg);
+      box-shadow: 0 0 0 3px rgba(239,68,68,0.2);
+      animation: pdot 1.5s infinite;
     }
 
-    .belief-row {
+    /* ─── CENTER COLUMN ─── */
+    .col-camera {
+      background: #000;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      background: var(--surface);
-      border-radius: var(--radius-lg);
-      border: 0.5px solid var(--border);
-      padding: 12px 14px;
-      flex-shrink: 0;
+      overflow: hidden;
     }
 
-    .belief-item {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .belief-label {
-      width: 110px;
-      font-size: 12px;
-      color: var(--muted);
-      flex-shrink: 0;
-    }
-
-    .belief-bar-track {
+    .video-container {
       flex: 1;
-      height: 4px;
-      background: var(--border);
-      border-radius: 2px;
-      overflow: hidden;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 14px;
+      background: #000;
     }
 
-    .belief-bar-fill {
+    .video-container::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, transparent 25%, transparent 75%, rgba(0,0,0,0.5) 100%);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    #video {
+      display: block;
+      width: 100%;
       height: 100%;
-      border-radius: 2px;
-      background: var(--ok-bd);
-      width: 0%;
-      transition: width 0.4s ease, background 0.3s;
+      object-fit: contain;
+      transition: width 0.25s ease, height 0.25s ease, border-radius 0.25s ease, box-shadow 0.25s ease;
     }
 
-    .belief-bar-fill.warn  { background: var(--warn-bd); }
-    .belief-bar-fill.alert { background: var(--danger-bd); }
+    .video-container[data-fit="cover"] #video { object-fit: cover; }
 
-    .belief-val {
-      width: 32px;
-      text-align: right;
+    .video-container[data-shape="rounded"] #video,
+    .video-container[data-shape="square"] #video,
+    .video-container[data-shape="circle"] #video,
+    .video-container[data-shape="portrait"] #video {
+      background: #000;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.14), 0 18px 52px rgba(0,0,0,0.34);
+    }
+
+    .video-container[data-shape="rounded"] #video {
+      width: min(100%, 980px);
+      height: auto;
+      max-height: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 18px;
+      object-fit: cover;
+    }
+
+    .video-container[data-shape="square"] #video {
+      width: min(100%, 78vmin);
+      height: auto;
+      max-height: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 6px;
+      object-fit: cover;
+    }
+
+    .video-container[data-shape="circle"] #video {
+      width: min(100%, 74vmin);
+      height: auto;
+      max-height: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 50%;
+      object-fit: cover;
+    }
+
+    .video-container[data-shape="portrait"] #video {
+      width: auto;
+      height: min(100%, 82vh);
+      max-width: 100%;
+      aspect-ratio: 9 / 16;
+      border-radius: 18px;
+      object-fit: cover;
+    }
+
+    .video-overlay {
+      position: absolute;
+      top: 12px; left: 12px;
+      display: flex;
+      gap: 5px;
+      z-index: 2;
+    }
+
+    /* Hide video-overlay pills; real signals are in left col */
+    .video-overlay .status-pill { display: none; }
+
+    .expand-hint {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.08em;
+      color: rgba(255,255,255,0.28);
+      text-transform: uppercase;
+      z-index: 2;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s;
+      white-space: nowrap;
+    }
+
+    .video-container:hover .expand-hint { opacity: 1; }
+
+    .camera-bar {
+      height: 30px;
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 14px;
+    }
+
+    .cam-stat {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      color: var(--text-muted);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .camera-controls {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .cam-control {
+      width: 24px;
+      height: 24px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-raised);
+      color: var(--text-muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
       font-size: 12px;
-      font-variant-numeric: tabular-nums;
-      color: var(--muted);
+      transition: color 0.15s, background 0.15s, border-color 0.15s;
     }
 
-    .right {
-      border-left: 0.5px solid var(--border);
-      background: var(--surface);
+    .cam-control:hover,
+    .cam-control.active {
+      color: var(--text);
+      background: var(--bg-hover);
+      border-color: var(--border-mid);
+    }
+
+    /* ─── RIGHT COLUMN ─── */
+    .col-right {
+      border-left: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      background: var(--bg-surface);
     }
 
-    .right-header {
-      padding: 12px 14px;
-      border-bottom: 0.5px solid var(--border);
+    .flags-section {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .flags-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .flags-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      color: var(--text-muted);
+      font-size: 11px;
+      padding: 28px 16px;
+      font-family: var(--font-mono);
+    }
+
+    .flag-item {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      border-left-width: 3px;
+      background: var(--bg-raised);
+      padding: 8px 10px;
+      transition: opacity 0.3s;
+      position: relative;
+    }
+
+    .flag-item:hover .flag-actions { opacity: 1 !important; }
+
+    .flag-item-top {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      flex-shrink: 0;
+      gap: 5px;
+      margin-bottom: 4px;
     }
 
-    .right-header span {
-      font-size: 13px;
+    .flag-type {
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      letter-spacing: 0.04em;
+    }
+
+    .flag-severity {
+      font-size: 9px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      letter-spacing: 0.04em;
+    }
+
+    .flag-desc {
+      font-size: 11px;
+      color: var(--text-sub);
+      line-height: 1.45;
+      display: block;
+    }
+
+    .flag-time {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      display: block;
+    }
+
+    .flag-proof {
+      width: 100%;
+      border-radius: 5px;
+      margin-top: 6px;
+      cursor: pointer;
+      display: block;
+      transition: opacity 0.2s;
+    }
+
+    .flag-proof:hover { opacity: 0.8; }
+
+    .flag-actions {
+      display: flex;
+      gap: 4px;
+      margin-top: 6px;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+
+    .flag-btn-escalate, .flag-btn-dismiss {
+      flex: 1;
+      font-size: 10px;
+      font-family: var(--font-mono);
+      padding: 4px 7px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
       font-weight: 500;
+      transition: all 0.15s;
     }
 
-    .badge-count {
+    .flag-btn-escalate {
+      border: 1px solid var(--danger-bd);
       background: var(--danger-bg);
       color: var(--danger-fg);
-      border: 0.5px solid var(--danger-bd);
-      font-size: 11px;
-      font-weight: 500;
-      padding: 2px 7px;
-      border-radius: 99px;
+    }
+
+    .flag-btn-escalate:hover { filter: brightness(1.2); }
+
+    .flag-btn-dismiss {
+      border: 1px solid var(--border-mid);
+      background: var(--bg-hover);
+      color: var(--text-sub);
+    }
+
+    .flag-btn-dismiss:hover { background: var(--bg-surface); }
+
+    .incidents-section {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
 
     .incidents-list {
       flex: 1;
+      min-height: 0;
       overflow-y: auto;
-      padding: 10px;
+      padding: 7px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 5px;
     }
 
     .empty-state {
-      flex: 1;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      color: var(--hint);
-      padding: 40px;
+      gap: 7px;
+      color: var(--text-muted);
+      padding: 36px 16px;
+      font-size: 11px;
       text-align: center;
     }
 
-    .empty-state i { font-size: 28px; }
-    .empty-state p { font-size: 13px; }
+    .empty-state i { font-size: 20px; opacity: 0.4; }
+    .empty-state p { font-family: var(--font-mono); font-size: 10px; }
 
     .incident-card {
-      border-radius: var(--radius-lg);
-      border: 0.5px solid var(--border);
-      /* overflow: hidden; */
-      background: var(--bg);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-raised);
+      transition: border-color 0.25s, opacity 0.3s;
+      overflow: hidden;
     }
 
-    .incident-card.open {
-      border-color: var(--danger-bd);
-    }
-
-    .incident-card.closed {
-      border-color: var(--ok-bd);
-      opacity: 0.85;
-    }
+    .incident-card.open { border-color: var(--danger-bd); }
+    .incident-card.closed { opacity: 0.5; }
 
     .incident-head {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 9px 11px;
+      gap: 7px;
+      padding: 8px 9px;
     }
 
     .incident-icon {
-      width: 28px; height: 28px;
-      border-radius: var(--radius-md);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 14px;
+      width: 24px; height: 24px;
+      border-radius: var(--radius-sm);
+      display: grid;
+      place-items: center;
+      font-size: 11px;
       flex-shrink: 0;
     }
 
-    .incident-icon.open {
-      background: var(--danger-bg);
-      color: var(--danger-fg);
-    }
-
-    .incident-icon.closed {
-      background: var(--ok-bg);
-      color: var(--ok-fg);
-    }
+    .incident-icon.open  { background: var(--danger-bg); color: var(--danger-fg); }
+    .incident-icon.closed { background: var(--ok-bg); color: var(--ok-fg); }
 
     .incident-info { flex: 1; min-width: 0; }
 
     .incident-name {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 500;
       color: var(--text);
+      font-family: var(--font-mono);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      letter-spacing: 0.02em;
     }
 
     .incident-meta {
-      font-size: 11px;
-      color: var(--muted);
-      margin-top: 1px;
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 2px;
+      font-family: var(--font-mono);
     }
 
     .incident-badge {
-      font-size: 10px;
-      font-weight: 500;
-      padding: 2px 7px;
+      font-size: 9px;
+      font-weight: 600;
+      padding: 2px 6px;
       border-radius: 99px;
       flex-shrink: 0;
+      font-family: var(--font-mono);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
     }
 
     .incident-badge.open {
       background: var(--danger-bg);
       color: var(--danger-fg);
-      border: 0.5px solid var(--danger-bd);
+      border: 1px solid var(--danger-bd);
     }
 
     .incident-badge.closed {
       background: var(--ok-bg);
       color: var(--ok-fg);
-      border: 0.5px solid var(--ok-bd);
+      border: 1px solid var(--ok-bd);
     }
 
     .incident-proof {
-      border-top: 0.5px solid var(--border);
+      border-top: 1px solid var(--border);
       position: relative;
     }
 
@@ -361,103 +846,576 @@
 
     .proof-label {
       position: absolute;
-      bottom: 6px; right: 6px;
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background: rgba(0,0,0,0.55);
-      color: #fff;
+      bottom: 5px; right: 5px;
+      font-size: 9px;
+      font-family: var(--font-mono);
+      padding: 2px 5px;
+      border-radius: 3px;
+      background: rgba(0,0,0,0.6);
+      color: rgba(255,255,255,0.65);
     }
 
     .belief-chip {
       position: absolute;
-      bottom: 6px; left: 6px;
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background: rgba(0,0,0,0.55);
-      color: #fff;
+      bottom: 5px; left: 5px;
+      font-size: 9px;
+      font-family: var(--font-mono);
+      padding: 2px 5px;
+      border-radius: 3px;
+      background: rgba(0,0,0,0.6);
+      color: rgba(255,255,255,0.65);
     }
 
-    ::-webkit-scrollbar { width: 4px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+    .badge-count {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      border: 1px solid var(--danger-bd);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 99px;
+    }
+
+    /* ─── PROOF MODAL ─── */
+    #proof-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.85);
+      backdrop-filter: blur(6px);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    #modal-canvas {
+      max-width: 90%;
+      max-height: 80vh;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border-mid);
+    }
+
+    .modal-close {
+      padding: 8px 24px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-mid);
+      background: var(--bg-raised);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      letter-spacing: 0.05em;
+      transition: background 0.2s;
+    }
+    /* ─── MOTION NOTIFICATION TOAST ─── */
+.motion-toast-stack {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.motion-toast {
+  pointer-events: all;
+  width: 300px;
+  background: var(--bg-raised);
+  border: 1px solid var(--anomaly-bd);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  animation: toastIn 0.3s cubic-bezier(0.34,1.56,0.64,1) forwards;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.motion-toast:hover {
+  border-color: var(--accent);
+  box-shadow: 0 8px 32px rgba(59,130,246,0.2);
+}
+
+.motion-toast.flash {
+  border-color: var(--risk-crit);
+}
+
+.motion-toast.flash:hover {
+  box-shadow: 0 8px 32px rgba(239,68,68,0.3);
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateX(20px) scale(0.95); }
+  to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+.toast-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toast-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.toast-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  flex: 1;
+}
+
+.toast-time {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.toast-desc {
+  font-size: 11px;
+  color: var(--text-sub);
+  line-height: 1.5;
+}
+
+.toast-preview {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  position: relative;
+}
+
+.toast-preview canvas {
+  width: 100%;
+  display: block;
+  border-radius: var(--radius-sm);
+}
+
+.toast-preview-label {
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  font-size: 9px;
+  font-family: var(--font-mono);
+  background: rgba(0,0,0,0.6);
+  color: #fff;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.toast-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.toast-btn {
+  flex: 1;
+  font-size: 11px;
+  padding: 5px 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-mid);
+  background: var(--bg-hover);
+  color: var(--text-sub);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  font-family: var(--font-ui);
+}
+
+.toast-btn:hover { background: var(--bg-surface); color: var(--text); }
+
+.toast-btn.primary {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.toast-btn.primary:hover { background: var(--accent); color: #fff; }
+
+/* ─── COMPARISON MODAL ─── */
+.comparison-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0,0,0,0.85);
+  backdrop-filter: blur(4px);
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+
+.comparison-modal.open { display: flex; }
+
+.comparison-modal-inner {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.comparison-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.comparison-modal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.comparison-modal-desc {
+  font-size: 12px;
+  color: var(--text-sub);
+  margin-top: 2px;
+}
+
+.modal-close-btn {
+  width: 28px; height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-mid);
+  background: var(--bg-raised);
+  color: var(--text-sub);
+  cursor: pointer;
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+}
+
+.modal-close-btn:hover { background: var(--bg-hover); color: var(--text); }
+
+.comparison-panels {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+}
+
+.comparison-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.comparison-panel-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.comparison-panel canvas {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  display: block;
+}
+
+.comparison-panel.diff canvas {
+  border-color: var(--danger-bd);
+}
+
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.modal-btn {
+  padding: 7px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-mid);
+  background: var(--bg-raised);
+  color: var(--text-sub);
+  cursor: pointer;
+  font-size: 12px;
+  font-family: var(--font-ui);
+  transition: background 0.15s, color 0.15s;
+}
+
+.modal-btn:hover { background: var(--bg-hover); color: var(--text); }
+
+.modal-btn.danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-bd);
+  color: var(--danger-fg);
+}
+
+.modal-btn.danger:hover { background: var(--danger-bd); color: #fff; }
+
+.modal-stats {
+  display: flex;
+  gap: 16px;
+  padding: 10px 14px;
+  background: var(--bg-raised);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+.modal-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.modal-stat-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.modal-stat-value {
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+    .modal-close:hover { background: var(--bg-hover); }
   </style>
 </head>
 <body>
 
+<!-- ─── HEADER ─── -->
 <header>
-  <div class="dot recording" id="rec-dot"></div>
-  <h1>Proctor monitor</h1>
-  <span class="stat" id="header-stat">Waiting for webcam...</span>
+  <div class="header-left">
+    <div class="logo-mark">
+      <svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg">
+        <polygon points="6,1 11,4 11,8 6,11 1,8 1,4"/>
+      </svg>
+    </div>
+    <span class="app-title">Proctor</span>
+    <div class="hdr-divider"></div>
+    <div id="rec-dot"></div>
+  </div>
+
+  <div class="risk-center">
+    <span class="risk-label">Risk Score</span>
+    <span class="risk-number" id="risk-display">0</span>
+  </div>
+
+  <div class="header-right">
+    <span id="header-stat">Waiting for webcam...</span>
+    <button class="theme-toggle" id="theme-btn" title="Toggle theme" aria-label="Toggle dark/light mode">
+      <i class="ti ti-sun" id="theme-icon"></i>
+    </button>
+  </div>
 </header>
 
-<div class="layout">
+<!-- ─── 3-COLUMN LAYOUT ─── -->
+<div class="layout" id="main-layout">
 
-  <div class="left">
-    <div class="video-wrap">
+  <!-- LEFT: SIGNALS -->
+  <div class="col-signals">
+    <div class="col-header">
+      <span class="col-title">Signals</span>
+    </div>
+    <div class="signal-cards">
+      <div class="signal-card" id="sigcard-person">
+        <div class="signal-card-top">
+          <div class="signal-icon"><i class="ti ti-user-off" aria-hidden="true"></i></div>
+          <span class="signal-name">Person absent</span>
+          <span class="signal-val belief-val" id="val-person">0.00</span>
+        </div>
+        <div class="signal-bar-track">
+          <div class="signal-bar-fill belief-bar-fill" id="bar-person"></div>
+        </div>
+      </div>
+
+      <div class="signal-card" id="sigcard-multi">
+        <div class="signal-card-top">
+          <div class="signal-icon"><i class="ti ti-users" aria-hidden="true"></i></div>
+          <span class="signal-name">Multiple persons</span>
+          <span class="signal-val belief-val" id="val-multi">0.00</span>
+        </div>
+        <div class="signal-bar-track">
+          <div class="signal-bar-fill belief-bar-fill" id="bar-multi"></div>
+        </div>
+      </div>
+
+      <div class="signal-card" id="sigcard-phone">
+        <div class="signal-card-top">
+          <div class="signal-icon"><i class="ti ti-device-mobile" aria-hidden="true"></i></div>
+          <span class="signal-name">Phone visible</span>
+          <span class="signal-val belief-val" id="val-phone">0.00</span>
+        </div>
+        <div class="signal-bar-track">
+          <div class="signal-bar-fill belief-bar-fill" id="bar-phone"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pills-section">
+      <div class="status-pill" id="pill-person">
+        <span class="pill-dot"></span>
+        <i class="ti ti-user" style="font-size:11px" aria-hidden="true"></i>
+        Person
+      </div>
+      <div class="status-pill" id="pill-multi">
+        <span class="pill-dot"></span>
+        <i class="ti ti-users" style="font-size:11px" aria-hidden="true"></i>
+        Multi-person
+      </div>
+      <div class="status-pill" id="pill-phone">
+        <span class="pill-dot"></span>
+        <i class="ti ti-device-mobile" style="font-size:11px" aria-hidden="true"></i>
+        Phone
+      </div>
+    </div>
+  </div>
+
+  <!-- CENTER: CAMERA FEED -->
+  <div class="col-camera">
+	    <div class="video-container" id="video-container" data-fit="contain" data-shape="full">
       <video id="video" autoplay playsinline muted></video>
+      <!-- Kept in DOM for JS compat, hidden via CSS -->
       <div class="video-overlay">
-        <div class="status-pill" id="pill-person">
-          <span class="pill-dot"></span>
-          <i class="ti ti-user" style="font-size:12px" aria-hidden="true"></i>
-          Person
-        </div>
-        <div class="status-pill" id="pill-multi">
-          <span class="pill-dot"></span>
-          <i class="ti ti-users" style="font-size:12px" aria-hidden="true"></i>
-          Multi-person
-        </div>
-        <div class="status-pill" id="pill-phone">
-          <span class="pill-dot"></span>
-          <i class="ti ti-device-mobile" style="font-size:12px" aria-hidden="true"></i>
-          Phone
+        <div class="status-pill" id="pill-person-ov"><span class="pill-dot"></span><i class="ti ti-user" style="font-size:11px" aria-hidden="true"></i>Person</div>
+        <div class="status-pill" id="pill-multi-ov"><span class="pill-dot"></span><i class="ti ti-users" style="font-size:11px" aria-hidden="true"></i>Multi-person</div>
+        <div class="status-pill" id="pill-phone-ov"><span class="pill-dot"></span><i class="ti ti-device-mobile" style="font-size:11px" aria-hidden="true"></i>Phone</div>
+      </div>
+      <span class="expand-hint">Click to expand · Click again to collapse</span>
+    </div>
+	    <div class="camera-bar">
+	      <span class="cam-stat"><i class="ti ti-video" style="font-size:10px"></i>&nbsp;CAM 01</span>
+	      <span class="cam-stat">640×480</span>
+	      <span class="cam-stat">8 FPS</span>
+	      <div class="camera-controls" aria-label="Camera frame controls">
+	        <button class="cam-control active" type="button" data-shape="full" title="Full frame" aria-label="Full frame"><i class="ti ti-arrows-maximize"></i></button>
+	        <button class="cam-control" type="button" data-shape="rounded" title="Rounded widescreen" aria-label="Rounded widescreen"><i class="ti ti-rectangle-rounded-top"></i></button>
+	        <button class="cam-control" type="button" data-shape="square" title="Square crop" aria-label="Square crop"><i class="ti ti-square"></i></button>
+	        <button class="cam-control" type="button" data-shape="circle" title="Circle crop" aria-label="Circle crop"><i class="ti ti-circle"></i></button>
+	        <button class="cam-control" type="button" data-shape="portrait" title="Portrait crop" aria-label="Portrait crop"><i class="ti ti-rectangle-vertical"></i></button>
+	        <button class="cam-control" type="button" id="fit-btn" title="Toggle fit" aria-label="Toggle contain or cover"><i class="ti ti-aspect-ratio"></i></button>
+	      </div>
+	    </div>
+	  </div>
+
+  <!-- RIGHT: FLAGS + INCIDENTS -->
+  <div class="col-right">
+
+    <div class="flags-section" id="flags-section">
+      <div class="col-header">
+        <span class="col-title">Active Flags</span>
+        <span class="badge-count" id="incident-count" style="display:none">0</span>
+      </div>
+      <div class="flags-list" id="flags-list">
+        <div class="flags-empty" id="flags-empty">
+          <i class="ti ti-flag-off" style="font-size:16px; margin-bottom:3px; opacity:0.3"></i>
+          No active flags
         </div>
       </div>
     </div>
 
-    <div class="belief-row">
-      <div class="belief-item">
-        <span class="belief-label">Person absent</span>
-        <div class="belief-bar-track">
-          <div class="belief-bar-fill" id="bar-person"></div>
-        </div>
-        <span class="belief-val" id="val-person">0.00</span>
+    <div class="incidents-section">
+      <div class="col-header">
+        <span class="col-title">Incidents</span>
       </div>
-      <div class="belief-item">
-        <span class="belief-label">Multiple persons</span>
-        <div class="belief-bar-track">
-          <div class="belief-bar-fill" id="bar-multi"></div>
+      <div class="incidents-list" id="incidents-list">
+        <div class="empty-state" id="empty-state">
+          <i class="ti ti-shield-check" aria-hidden="true"></i>
+          <p>No incidents detected</p>
         </div>
-        <span class="belief-val" id="val-multi">0.00</span>
-      </div>
-      <div class="belief-item">
-        <span class="belief-label">Phone visible</span>
-        <div class="belief-bar-track">
-          <div class="belief-bar-fill" id="bar-phone"></div>
-        </div>
-        <span class="belief-val" id="val-phone">0.00</span>
       </div>
     </div>
+
   </div>
-
-  <div class="right">
-    <div class="right-header">
-      <span>Incidents</span>
-      <span class="badge-count" id="incident-count" style="display:none">0</span>
-    </div>
-    <div class="incidents-list" id="incidents-list">
-      <div class="empty-state" id="empty-state">
-        <i class="ti ti-shield-check" aria-hidden="true"></i>
-        <p>No incidents detected</p>
-      </div>
-    </div>
-  </div>
-
 </div>
 
-import { updateSignals } from './risk-engine.js'
-<script type= "module">
+<!-- ─── PROOF MODAL ─── -->
+<div id="proof-modal">
+  <canvas id="modal-canvas"></canvas>
+  <button class="modal-close" onclick="document.getElementById('proof-modal').style.display='none'">Close</button>
+</div>
+
+<!-- ─── THEME + EXPAND + RISK SCORE UI LOGIC ─── -->
+<script>
+  // Theme toggle
+  const themeBtn  = document.getElementById('theme-btn');
+  const themeIcon = document.getElementById('theme-icon');
+  themeBtn.addEventListener('click', () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    document.documentElement.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    themeIcon.className = isDark ? 'ti ti-moon' : 'ti ti-sun';
+  });
+
+  // Camera expand/collapse
+	  document.getElementById('video-container').addEventListener('click', () => {
+	    document.getElementById('main-layout').classList.toggle('camera-expanded');
+	  });
+
+	  const videoContainer = document.getElementById('video-container');
+	  document.querySelectorAll('[data-shape]').forEach((btn) => {
+	    if (!btn.classList.contains('cam-control')) return;
+	    btn.addEventListener('click', (event) => {
+	      event.stopPropagation();
+	      videoContainer.dataset.shape = btn.dataset.shape;
+	      document.querySelectorAll('.cam-control[data-shape]').forEach((shapeBtn) => {
+	        shapeBtn.classList.toggle('active', shapeBtn === btn);
+	      });
+	    });
+	  });
+
+	  document.getElementById('fit-btn').addEventListener('click', (event) => {
+	    event.stopPropagation();
+	    const nextFit = videoContainer.dataset.fit === 'cover' ? 'contain' : 'cover';
+	    videoContainer.dataset.fit = nextFit;
+	    event.currentTarget.classList.toggle('active', nextFit === 'cover');
+	  });
+
+	  // Animated risk score display, polled from window._getRisk
+	  let _dispRisk = 0;
+	  let _riskAnimFrame = null;
+	  function updateRiskDisplay(val) {
+	    const el = document.getElementById('risk-display');
+	    if (!el) return;
+	    const start = _dispRisk, end = Math.round(val);
+	    if (start === end) return;
+	    if (_riskAnimFrame) cancelAnimationFrame(_riskAnimFrame);
+	    const rising = end > start;
+	    const dur = rising ? 140 : 650;
+	    const t0 = performance.now();
+	    (function step(now) {
+	      const p = Math.min((now - t0) / dur, 1);
+	      const e = rising ? 1 - Math.pow(1 - p, 3) : p < 0.5 ? 2*p*p : -1+(4-2*p)*p;
+	      const cur = Math.round(start + (end - start) * e);
+	      el.textContent = cur;
+	      el.className = 'risk-number' + (cur >= 80 ? ' critical' : cur >= 60 ? ' high' : cur >= 30 ? ' amber' : '');
+	      _dispRisk = cur;
+	      if (p < 1) _riskAnimFrame = requestAnimationFrame(step);
+	      else {
+	        _dispRisk = end;
+	        _riskAnimFrame = null;
+	      }
+	    })(t0);
+	  }
+
+  setInterval(() => {
+    if (typeof window._getRisk === 'function') updateRiskDisplay(window._getRisk());
+  }, 500);
+</script>
+
+<!-- ─── ALL ORIGINAL JS (UNCHANGED) ─── -->
+<script type="module">
   import { updateSignals } from './risk-engine.js'
   import './risk-engine.js'
   const worker = new Worker("./worker.js");
@@ -499,13 +1457,23 @@ import { updateSignals } from './risk-engine.js'
     return `${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`;
   }
 
+  function realTime() {
+    return new Date().toLocaleTimeString('en-US', { 
+        hour: '2-digit', 
+        minute: '2-digit', 
+        second: '2-digit',
+        hour12: false 
+    })
+} 
+  window.realTime = realTime
+
   function setBeliefBar(barId, valId, belief) {
     const bar = document.getElementById(barId);
     const val = document.getElementById(valId);
     if (!bar || !val) return;
     const pct = Math.round(belief * 100);
     bar.style.width = pct + "%";
-    bar.className = "belief-bar-fill" +
+    bar.className = "signal-bar-fill belief-bar-fill" +
       (belief > 0.65 ? " alert" : belief > 0.35 ? " warn" : "");
     val.textContent = belief.toFixed(2);
   }
@@ -515,6 +1483,10 @@ import { updateSignals } from './risk-engine.js'
     const pill = document.getElementById(pillId);
     if (!pill) return;
     pill.classList.toggle("active", active);
+    // Drive signal card highlight
+    const cardMap = { 'pill-person': 'sigcard-person', 'pill-multi': 'sigcard-multi', 'pill-phone': 'sigcard-phone' };
+    const card = document.getElementById(cardMap[pillId]);
+    if (card) card.classList.toggle('active', active);
   }
   window.setPill = setPill
 
@@ -534,26 +1506,129 @@ import { updateSignals } from './risk-engine.js'
     ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
   }
+function getFlagColors(flagType) {
+  const map = {
+    CRITICAL:   { bg: 'var(--critical-bg)',  fg: 'var(--critical-fg)',  bd: 'var(--critical-bd)'  },
+    DEVICE:     { bg: 'var(--device-bg)',    fg: 'var(--device-fg)',    bd: 'var(--device-bd)'    },
+    PRESENCE:   { bg: 'var(--presence-bg)',  fg: 'var(--presence-fg)',  bd: 'var(--presence-bd)'  },
+    BEHAVIORAL: { bg: 'var(--behavioral-bg)',fg: 'var(--behavioral-fg)',bd: 'var(--behavioral-bd)'},
+    ANOMALY:    { bg: 'var(--anomaly-bg)',   fg: 'var(--anomaly-fg)',   bd: 'var(--anomaly-bd)'   }
+  }
+  return map[flagType] || map['ANOMALY']
+} 
+function addFlag(msg) {
+  const empty = document.getElementById("flags-empty")
+  if (empty) empty.remove()
+
+  const colors = getFlagColors(msg.flagType)
+  const item = document.createElement("div")
+  item.className = "flag-item"
+  item.id = `flag-${msg.id}`
+  item.style.borderLeftColor = colors.bd
+
+  item.innerHTML = `
+    <div class="flag-item-top">
+      <span class="flag-type" style="color:${colors.fg}">${msg.emoji || ''} ${msg.flagType}</span>
+      <span class="flag-severity" style="background:${msg.severity === 'HIGH' ? 'var(--danger-bg)' : msg.severity === 'MEDIUM' ? 'var(--warn-bg)' : 'var(--ok-bg)'}; color:${msg.severity === 'HIGH' ? 'var(--danger-fg)' : msg.severity === 'MEDIUM' ? 'var(--warn-fg)' : 'var(--ok-fg)'};">${msg.severity}</span>
+      ${msg.correlated ? '<span class="flag-severity" style="background:var(--danger-bg); color:var(--danger-fg);">AUTO</span>' : ''}
+    </div>
+    <span class="flag-desc">${msg.description}</span>
+    <span class="flag-time">${msg.startTime}</span>
+    ${msg.proof ? '<canvas class="flag-proof" title="Click to expand"></canvas>' : ''}
+    ${msg.proof ? `
+    <div class="flag-actions">
+      <button class="flag-btn-escalate">↑ Escalate</button>
+      <button class="flag-btn-dismiss">✕ Dismiss</button>
+    </div>` : ''}
+  `
+
+  if (msg.proof) {
+    const canvas = item.querySelector('.flag-proof')
+    canvas.width = msg.proof.width
+    canvas.height = msg.proof.height
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(msg.proof, 0, 0)
+    msg.proof.close()
+
+    canvas.addEventListener('click', () => {
+      const modal = document.getElementById('proof-modal')
+      const modalCanvas = document.getElementById('modal-canvas')
+      modalCanvas.width = canvas.width
+      modalCanvas.height = canvas.height
+      const mCtx = modalCanvas.getContext('2d')
+      mCtx.drawImage(canvas, 0, 0)
+      modal.style.display = 'flex'
+    })
+
+    item.querySelector('.flag-btn-escalate').addEventListener('click', () => {
+      const list = document.getElementById("incidents-list")
+      const empty = document.getElementById("empty-state")
+      if (empty) empty.remove()
+      const incidentMsg = { ...msg, id: Date.now(), state: true, name: 'no_person_visible' }
+      const card = window.createIncidentCard(incidentMsg, true)
+      list.insertBefore(card, list.firstChild)
+      item.querySelector('.flag-actions').innerHTML = '<span style="font-size:10px; color:var(--ok-fg); font-family:var(--font-mono);">✓ Escalated</span>'
+    })
+
+    item.querySelector('.flag-btn-dismiss').addEventListener('click', () => {
+      item.style.opacity = '0.4'
+      item.style.borderStyle = 'dashed'
+      item.querySelector('.flag-actions').innerHTML = '<span style="font-size:10px; color:var(--text-muted); font-family:var(--font-mono);">Dismissed</span>'
+    })
+  }
+
+  document.getElementById("flags-list").appendChild(item)
+}
+
+function removeFlag(id) {
+  const item = document.getElementById(`flag-${id}`)
+  if (!item) return
+  
+  item.style.opacity = "0.6"
+  item.style.borderStyle = "dashed"
+  
+  const type = item.querySelector(".flag-type")
+  if (type) type.textContent += " ✓"
+  
+  const time = item.querySelector(".flag-time")
+  if (time) time.textContent += " — " + realTime()
+
+  const resolved = document.createElement("div")
+  resolved.style.cssText = "font-size:10px; color: var(--ok-fg); padding: 2px 0 0 4px; font-family: var(--font-mono);"
+  resolved.textContent = "✅ RESOLVED — " + realTime()
+  item.appendChild(resolved)
+}
+
+window.addFlag = addFlag
+window.removeFlag = removeFlag
 
   function createIncidentCard(msg, isOpen) {
     const cfg = SIGNAL_CONFIG[msg.name] || {};
     const card = document.createElement("div");
-    card.className = `incident-card ${isOpen ? "open" : "closed"}`;
+    const flagClass = (msg.flagType || 'open').toLowerCase()
+    card.className = `incident-card ${isOpen ? "open" : "closed"} flag-${flagClass}`;
     card.id = `card-${msg.id}`;
 
     const head = document.createElement("div");
     head.className = "incident-head";
 
     const iconWrap = document.createElement("div");
+    const colors = getFlagColors(msg.flagType)
     iconWrap.className = `incident-icon ${isOpen ? "open" : "closed"}`;
+    if (isOpen) {
+      iconWrap.style.background = colors.bg
+      iconWrap.style.color = colors.fg
+      card.style.borderColor = colors.bd
+    }
     iconWrap.innerHTML = `<i class="ti ${cfg.icon || "ti-alert-triangle"}" aria-hidden="true"></i>`;
 
     const info = document.createElement("div");
     info.className = "incident-info";
     info.innerHTML = `
-      <div class="incident-name">${cfg.label || msg.name}</div>
+      <div class="incident-name">${msg.flagType || cfg.label || msg.name}</div>
       <div class="incident-meta" id="meta-${msg.id}">
-        Started ${formatTs(msg.timestamp)}
+        ${msg.description || ''}<br>
+        Started ${msg.startTime || realTime()}
       </div>`;
 
     const badge = document.createElement("span");
@@ -606,8 +1681,7 @@ import { updateSignals } from './risk-engine.js'
 
     const meta = document.getElementById(`meta-${msg.id}`);
     if (meta) {
-      meta.textContent =
-        `${formatTs(msg.startedAt)} — ${formatTs(msg.timestamp)}`;
+      meta.textContent = `${msg.startedAt} — ${msg.timestamp}`
     }
 
     if (msg.proof) {
@@ -640,6 +1714,18 @@ import { updateSignals } from './risk-engine.js'
   }
   window.closeIncidentCard = closeIncidentCard
 
+
+  const motionWorker = new Worker('./motion-worker.js')
+
+let lastMotionFrameTime = 0
+const MOTION_SAMPLE_INTERVAL = 5000 // every 5 seconds
+
+motionWorker.onmessage = (e) => {
+  const msg = e.data
+  if (msg.type !== 'motion') return
+  showMotionToast({ ...msg, id: Date.now() })
+}
+
   worker.onmessage = (e) => {
     const msg = e.data;
 
@@ -655,7 +1741,20 @@ import { updateSignals } from './risk-engine.js'
       return;
     }
     if (msg.type === "update") {
-        updateSignals(msg.results)
+        updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount)
+        window._lastPersonBox = msg.personBox
+        worker.postMessage({ 
+        type: 'riskLevel', 
+        level: window._getRisk() < 30 ? 'low' 
+            : window._getRisk() < 60 ? 'medium'
+            : window._getRisk() < 80 ? 'high' 
+            : 'critical'
+        })
+    }
+
+    if (msg.type === "comparison") {
+    console.log(`${msg.model} | inference: ${msg.inferenceMs}ms | persons: ${msg.personCount} | avg conf: ${msg.avgConfidence} | detected: ${msg.detections.join(', ')}`)
+    return
     }
 
     if (msg.type !== "signal") return;
@@ -723,36 +1822,249 @@ import { updateSignals } from './risk-engine.js'
         `${transferredFrames} sent · ${droppedFrames} dropped`;
     }, 3000);
 
-    async function frameLoop() {
-      while (true) {
-        const { value: frame, done } = await reader.read();
-        if (done) break;
+  async function frameLoop() {
+    while (true) {
+      const { value: frame, done } = await reader.read();
+      if (done) break;
 
-        receivedFrames++;
-        const ts = frame.timestamp;
+      receivedFrames++;
+      const ts = frame.timestamp;
 
-        if (ts - lastSentTs < FRAME_INTERVAL_US) {
-          droppedFrames++;
-          frame.close();
-          continue;
-        }
-
-        lastSentTs = ts;
-        transferredFrames++;
-
-        worker.postMessage(
-          { type: "frame", frame, timestamp: ts },
-          [frame]
-        );
+      if (ts - lastSentTs < FRAME_INTERVAL_US) {
+        droppedFrames++;
+        frame.close();
+        continue;
       }
-    }
 
-    frameLoop();
+      lastSentTs = ts;
+transferredFrames++;
+
+
+const now = Date.now()
+
+// send to motion worker first (before transferring to main worker)
+if (now - lastMotionFrameTime > MOTION_SAMPLE_INTERVAL) {
+    lastMotionFrameTime = now
+    try {
+        const motionFrame = new VideoFrame(frame)
+        motionWorker.postMessage({
+            type: 'frame',
+            frame: motionFrame,
+            personBox: window._lastPersonBox
+        }, [motionFrame])
+    } catch(e) {
+        console.warn('motion frame error:', e)
+    }
+}
+
+// then transfer original to main worker
+worker.postMessage(
+    { type: "frame", frame, timestamp: ts },
+    [frame]
+)
+    }
   }
+
+  frameLoop();
+}
+// ─── Motion notification system ───────────────────────────
+let currentMotionData = null
+
+function showMotionToast(data) {
+const stack = document.getElementById('motion-toast-stack')
+const toast = document.createElement('div')
+toast.className = `motion-toast${data.isFlash ? ' flash' : ''}`
+
+const title = '👁️ Background Change Detected'
+const desc = `Change in ${data.activeZones.length > 0 
+? data.activeZones.map(z => z.name).join(', ') 
+: data.flashZones.map(z => z.name).join(', ')} — ${(data.motionRatio * 100).toFixed(1)}% of background changed${data.isFlash ? ' · brightness spike detected' : ''}`
+
+toast.innerHTML = `
+  <div class="toast-header">
+    <span class="toast-icon">${data.isFlash ? '⚡' : '👁️'}</span>
+    <span class="toast-title">${title}</span>
+    <span class="toast-time">${realTime()}</span>
+  </div>
+  <div class="toast-desc">${desc}</div>
+  <div class="toast-preview">
+    <canvas id="toast-diff-${data.id}"></canvas>
+    <span class="toast-preview-label">DIFF PREVIEW — click to review</span>
+  </div>
+  <div class="toast-actions">
+    <button class="toast-btn primary">🔍 Review</button>
+    <button class="toast-btn">✕ Dismiss</button>
+  </div>
+`
+
+// draw diff preview
+const previewCanvas = toast.querySelector(`#toast-diff-${data.id}`)
+previewCanvas.width  = data.diffBitmap.width
+previewCanvas.height = data.diffBitmap.height
+previewCanvas.getContext('2d').drawImage(data.diffBitmap, 0, 0)
+
+// review button
+toast.querySelector('.toast-btn.primary').addEventListener('click', (e) => {
+  e.stopPropagation()
+  openComparisonModal(data)
+})
+
+// dismiss button
+toast.querySelector('.toast-btn:not(.primary)').addEventListener('click', (e) => {
+  e.stopPropagation()
+  toast.style.opacity = '0'
+  toast.style.transform = 'translateX(20px)'
+  toast.style.transition = 'all 0.2s'
+  setTimeout(() => toast.remove(), 200)
+})
+
+// click anywhere on toast to open modal
+toast.addEventListener('click', () => openComparisonModal(data))
+
+stack.appendChild(toast)
+
+// auto dismiss after 30 seconds
+setTimeout(() => {
+  if (toast.parentNode) {
+    toast.style.opacity = '0'
+    toast.style.transform = 'translateX(20px)'
+    toast.style.transition = 'all 0.3s'
+    setTimeout(() => toast.remove(), 300)
+  }
+}, 30000)
+}
+
+function openComparisonModal(data) {
+  currentMotionData = data
+
+  document.getElementById('modal-title').textContent = data.isFlash
+    ? '⚡ Flash Detected — Possible External Camera'
+    : '👁️ Background Motion Detected'
+
+  document.getElementById('modal-desc').textContent = data.isFlash
+    ? `Flash detected in ${data.flashZones.map(z => z.name).join(', ')} — ${data.flashZones[0]?.spike}σ brightness spike above baseline`
+    : `Motion detected in ${data.activeZones.map(z => z.name).join(', ')} — candidate bounding box excluded from analysis`
+
+  // stats
+  document.getElementById('modal-stats').innerHTML = `
+    <div class="modal-stat">
+      <span class="modal-stat-label">Changed Area</span>
+      <span class="modal-stat-value">${(data.motionRatio * 100).toFixed(1)}%</span>
+    </div>
+    <div class="modal-stat">
+      <span class="modal-stat-label">Changed Pixels</span>
+      <span class="modal-stat-value">${data.changedPx.toLocaleString()}</span>
+    </div>
+    <div class="modal-stat">
+      <span class="modal-stat-label">Type</span>
+      <span class="modal-stat-value" style="color:${data.isFlash ? 'var(--risk-crit)' : 'var(--text)'}">
+        ${data.isFlash ? 'FLASH' : 'MOTION'}
+      </span>
+    </div>
+    <div class="modal-stat">
+      <span class="modal-stat-label">Zones</span>
+      <span class="modal-stat-value">${data.activeZones.map(z => z.name).join(', ') || data.flashZones.map(z => z.name).join(', ')}</span>
+    </div>
+    <div class="modal-stat">
+      <span class="modal-stat-label">Detected At</span>
+      <span class="modal-stat-value">${realTime()}</span>
+    </div>
+  `
+
+  // draw before/after/diff
+  function drawToCanvas(id, bitmap) {
+    const c = document.getElementById(id)
+    c.width  = bitmap.width
+    c.height = bitmap.height
+    c.getContext('2d').drawImage(bitmap, 0, 0)
+  }
+
+  drawToCanvas('modal-before', data.beforeBitmap)
+  drawToCanvas('modal-after',  data.afterBitmap)
+  drawToCanvas('modal-diff',   data.diffBitmap)
+
+  document.getElementById('comparison-modal').classList.add('open')
+}
+
+function closeComparisonModal() {
+  document.getElementById('comparison-modal').classList.remove('open')
+  currentMotionData = null
+}
+
+document.getElementById('modal-close-btn').addEventListener('click', closeComparisonModal)
+document.getElementById('modal-dismiss-btn').addEventListener('click', closeComparisonModal)
+
+// escalate button
+document.getElementById('modal-escalate-btn').addEventListener('click', () => {
+  if (!currentMotionData) return
+
+  const list  = document.getElementById('incidents-list')
+  const empty = document.getElementById('empty-state')
+  if (empty) empty.remove()
+
+  const msg = {
+    id        : Date.now(),
+    name      : 'no_person_visible',
+    flagType  : currentMotionData.isFlash ? 'CRITICAL' : 'ANOMALY',
+    emoji     : currentMotionData.isFlash ? '⚡' : '👁️',
+    severity  : currentMotionData.isFlash ? 'HIGH' : 'LOW',
+    description: document.getElementById('modal-desc').textContent,
+    startTime : realTime(),
+    belief    : currentMotionData.motionRatio,
+    proof     : null,
+    timestamp : performance.now() * 1000,
+    state     : true
+  }
+
+  const card = window.createIncidentCard(msg, true)
+  list.insertBefore(card, list.firstChild)
+  totalIncidents++
+  updateIncidentCount()
+
+  closeComparisonModal()
+  window.addFlag({ ...msg, startTime: realTime() })
+})
 
   start().catch(err => {
     document.getElementById("header-stat").textContent = "Camera error: " + err.message;
   });
 </script>
+<!-- Motion toast stack -->
+<div class="motion-toast-stack" id="motion-toast-stack"></div>
+
+<!-- Comparison modal -->
+<div class="comparison-modal" id="comparison-modal">
+  <div class="comparison-modal-inner">
+    <div class="comparison-modal-header">
+      <div>
+        <div class="comparison-modal-title" id="modal-title">Background Motion Detected</div>
+        <div class="comparison-modal-desc" id="modal-desc"></div>
+      </div>
+      <button class="modal-close-btn" id="modal-close-btn">✕</button>
+    </div>
+
+    <div class="modal-stats" id="modal-stats"></div>
+
+    <div class="comparison-panels">
+      <div class="comparison-panel">
+        <div class="comparison-panel-label">Before</div>
+        <canvas id="modal-before"></canvas>
+      </div>
+      <div class="comparison-panel">
+        <div class="comparison-panel-label">After</div>
+        <canvas id="modal-after"></canvas>
+      </div>
+      <div class="comparison-panel diff">
+        <div class="comparison-panel-label">Difference — red = changed</div>
+        <canvas id="modal-diff"></canvas>
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="modal-btn" id="modal-dismiss-btn">Dismiss</button>
+      <button class="modal-btn danger" id="modal-escalate-btn">⬆ Raise as Incident</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
