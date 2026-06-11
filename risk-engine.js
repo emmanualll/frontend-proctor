@@ -25,24 +25,30 @@ let lastBehavioralFlagTime = null
 let behavioralClearStartedAt = null
 const BEHAVIORAL_COOLDOWN = 60000
 const BEHAVIORAL_RESOLVE_GRACE = 8000
-const SCORE_INTERVAL_MS = 3000
+const SCORE_INTERVAL_MS = 5000
 let activeBehavioralFlag = false
 let lastBehavioralFlagId = null
 
 export function scoreWindow() {
   const total = signals.framesAnalyzed
   if (total === 0) return 0
+
   let score = 0
+
   const absentRatio = signals.faceAbsentCount / total
   if (absentRatio > 0.5) score += 40
   else if (absentRatio > 0.2) score += 20
+
   if (signals.multipleFacesCount > 2) score += 35
+
   const phoneRatio = signals.phoneDetectedCount / total
   if (phoneRatio > 0.3) score += 40
   else if (phoneRatio > 0.1) score += 20
+
   const gazeRatio = signals.gazeAwayCount / total
   if (gazeRatio > 0.6) score += 25
   else if (gazeRatio > 0.3) score += 10
+
   return Math.min(score, 100)
 }
 
@@ -217,6 +223,7 @@ const phoneActive = phoneRawConf > 0.35
     if (r.condition === 'PERSON_MISSING' && r.state !== 'OK' && !extraPersonActive && !phoneActive && !anyPersonDetected) signals.faceAbsentCount++
     if (r.condition === 'EXTRA_PERSON' && r.state !== 'OK') signals.multipleFacesCount++
     if (phoneRawConf > 0.35) signals.phoneDetectedCount++
+
   })
 
   if (phoneZone) lastPhoneZone = phoneZone

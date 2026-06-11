@@ -40,7 +40,7 @@ let processedFrames = 0;
 
 async function loadModel() {
     session = await ort.InferenceSession.create(
-    "/static-files/yolo26s.onnx",
+    "./static-files/yolo26s.onnx",
     { executionProviders: ["webgpu"] }
     );
 
