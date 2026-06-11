@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head><title>BBox Test</title></head>
+<body style="margin:0;background:#111;">
+<canvas id="c" style="display:block"></canvas>
+<div id="info" style="color:white;font-family:monospace;padding:8px;font-size:13px"></div>
+<script>
+
+
+const canvas = document.getElementById('c')
+const ctx = canvas.getContext('2d')
+const info = document.getElementById('info')
+
+navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }).then(stream => {
+  const video = document.createElement('video')
+  video.srcObject = stream
+  video.play()
+
+  const worker = new Worker('./worker.js')
+
+worker.onmessage = (e) => {
+  const msg = e.data
+  if (msg.type !== 'update') return
+  if (msg.personBox) {
+    bbox = msg.personBox
+  }
+}
+
+// send frames to worker
+const [track] = stream.getVideoTracks()
+const processor = new MediaStreamTrackProcessor({ track })
+const reader = processor.readable.getReader()
+
+async function frameLoop() {
+  while (true) {
+    const { value: frame, done } = await reader.read()
+    if (done) break
+    worker.postMessage({ type: 'frame', frame, timestamp: frame.timestamp }, [frame])
+  }
+}
+frameLoop()
+
+  canvas.width = 640
+  canvas.height = 480
+
+  // simulate bbox — adjust these to match your actual YOLO output
+  // or paste window._lastPersonBox values here
+  let bbox = { x1: 150, y1: 80, x2: 490, y2: 450 }
+
+  // expose so you can update from console: updateBbox(x1,y1,x2,y2)
+  window.updateBbox = (x1,y1,x2,y2) => bbox = {x1,y1,x2,y2}
+
+  function draw() {
+    ctx.drawImage(video, 0, 0, 640, 480)
+
+    const bboxWidthRatio = (bbox.x2 - bbox.x1) / 640
+const padFactor = bboxWidthRatio > 0.6 ? 0 : bboxWidthRatio > 0.35 ? 0.10 : 0.15
+const padX = Math.floor((bbox.x2 - bbox.x1) * padFactor)
+    const left  = Math.max(bbox.x1 - padX, 0)
+    const right = Math.min(bbox.x2 + padX, 640)
+
+    // masked vertical column (red tint)
+    ctx.fillStyle = 'rgba(255,0,0,0.25)'
+    ctx.fillRect(left, 0, right - left, 480)
+
+    // actual bbox (blue outline)
+    ctx.strokeStyle = 'rgba(0,150,255,0.9)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(bbox.x1, bbox.y1, bbox.x2 - bbox.x1, bbox.y2 - bbox.y1)
+
+    // padding boundary (yellow dashed)
+    ctx.strokeStyle = 'rgba(255,220,0,0.8)'
+    ctx.lineWidth = 1
+    ctx.setLineDash([5,5])
+    ctx.strokeRect(left, 0, right - left, 480)
+    ctx.setLineDash([])
+
+    // above-head region (green tint)
+    ctx.fillStyle = 'rgba(0,255,0,0.15)'
+    ctx.fillRect(bbox.x1, 0, bbox.x2 - bbox.x1, bbox.y1)
+
+    info.textContent = `bbox: x1=${bbox.x1} y1=${bbox.y1} x2=${bbox.x2} y2=${bbox.y2} | padX=${padX} | masked: x=${left}-${right}`
+
+    requestAnimationFrame(draw)
+  }
+  draw()
+})
+</script>
+</body>
+</html>
