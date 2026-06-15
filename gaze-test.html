@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ProctorSense · Gaze Debug</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:       #0a0a0f;
+    --surface:  #12121a;
+    --border:   #1e1e2e;
+    --text:     #e2e2f0;
+    --muted:    #555570;
+    --focused:  #22c55e;
+    --glancing: #f59e0b;
+    --away:     #ef4444;
+    --absent:   #7c3aed;
+    --accent:   #6366f1;
+    --mono:     'JetBrains Mono', 'Fira Code', monospace;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 13px;
+    min-height: 100vh;
+    display: grid;
+    grid-template-rows: 48px 1fr;
+    grid-template-columns: 1fr;
+  }
+
+  header {
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    gap: 12px;
+  }
+  header .logo {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.15em;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  header .sep { color: var(--border); }
+  header .title { color: var(--muted); font-size: 11px; letter-spacing: 0.05em; }
+
+  #state-pill {
+    margin-left: auto;
+    padding: 3px 12px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    transition: background 0.2s, color 0.2s;
+    background: var(--surface);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  #state-pill.focused  { background: #052e16; color: var(--focused);  border-color: var(--focused); }
+  #state-pill.glancing { background: #451a03; color: var(--glancing); border-color: var(--glancing); }
+  #state-pill.away     { background: #450a0a; color: var(--away);     border-color: var(--away); }
+  #state-pill.absent   { background: #2e1065; color: var(--absent);   border-color: var(--absent); }
+  #state-pill.calibrating { background: #1e1b4b; color: var(--accent); border-color: var(--accent); }
+
+  main {
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  /* ── Left panel ── */
+  .left {
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow-y: auto;
+  }
+
+  .panel {
+    border-bottom: 1px solid var(--border);
+    padding: 16px;
+  }
+  .panel-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  /* Camera */
+  #camera-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4/3;
+    background: #000;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  #camera-wrap video {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  /* Nose tip dot overlay */
+  #face-dot {
+    position: absolute;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    transition: left 0.05s, top 0.05s;
+    display: none;
+    box-shadow: 0 0 0 2px rgba(99,102,241,0.3);
+  }
+  #home-dot {
+    position: absolute;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--focused);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: none;
+  }
+  #calib-bar-wrap {
+    position: absolute;
+    bottom: 8px; left: 8px; right: 8px;
+    height: 3px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 2px;
+    display: none;
+  }
+  #calib-bar { height: 100%; background: var(--accent); border-radius: 2px; width: 0%; transition: width 0.1s; }
+
+  /* Stat rows */
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .stat-row:last-child { border-bottom: none; }
+  .stat-key {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .stat-val {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .stat-val.highlight { color: var(--accent); }
+
+  /* Bars */
+  .bar-row { margin: 6px 0; }
+  .bar-label-row {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    font-family: var(--mono);
+    font-size: 10px;
+  }
+  .bar-label-row span:first-child { color: var(--muted); }
+  .bar-label-row span:last-child  { color: var(--text); }
+  .bar-track {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.15s, background 0.15s;
+  }
+
+  /* ── Right panel: charts ── */
+  .right {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  .chart-panel {
+    flex: 1;
+    border-bottom: 1px solid var(--border);
+    padding: 14px 16px 8px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .chart-panel:last-child { border-bottom: none; }
+
+  .chart-title {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 8px;
+    flex-shrink: 0;
+  }
+
+  canvas.chart {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+  }
+
+  /* Eye gaze indicator */
+  #eye-viz-wrap {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 0;
+  }
+  .eye-box {
+    width: 100px;
+    height: 48px;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    position: relative;
+    background: var(--surface);
+  }
+  .eye-iris {
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    position: absolute;
+    transform: translate(-50%, -50%);
+    top: 50%; left: 50%;
+    transition: left 0.08s, top 0.08s;
+    box-shadow: 0 0 6px var(--accent);
+  }
+  .eye-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    text-align: center;
+    margin-top: 4px;
+  }
+
+  /* Deviation ring */
+  #dev-ring-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 0 4px;
+  }
+
+  /* Log */
+  #log {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    padding: 10px 16px;
+    height: 80px;
+    overflow-y: auto;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 2px;
+  }
+  .log-entry { color: var(--muted); }
+  .log-entry.warn { color: var(--glancing); }
+  .log-entry.flag { color: var(--away); }
+  .log-entry.ok   { color: var(--focused); }
+
+  #start-btn {
+    display: block;
+    margin: 24px auto;
+    padding: 10px 28px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    letter-spacing: 0.04em;
+  }
+  #start-btn:hover { opacity: 0.85; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="logo">ProctorSense</span>
+  <span class="sep">·</span>
+  <span class="title">Gaze Debug</span>
+  <span id="state-pill">waiting</span>
+</header>
+
+<main>
+  <!-- LEFT -->
+  <div class="left">
+
+    <div class="panel">
+      <div class="panel-label">Camera</div>
+      <div id="camera-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <div id="home-dot"></div>
+        <div id="face-dot"></div>
+        <div id="calib-bar-wrap"><div id="calib-bar"></div></div>
+      </div>
+      <button id="start-btn">Start Camera</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel-label">Head Pose</div>
+      <div class="bar-row">
+        <div class="bar-label-row"><span>YAW (left/right)</span><span id="v-yaw">0°</span></div>
+        <div class="bar-track"><div class="bar-fill" id="b-yaw" style="width:50%;background:var(--accent)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label-row"><span>PITCH (up/down)</span><span id="v-pitch">0°</span></div>
+        <div class="bar-track"><div class="bar-fill" id="b-pitch" style="width:50%;background:var(--accent)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label-row"><span>ROLL (tilt)</span><span id="v-roll">0°</span></div>
+        <div class="bar-track"><div class="bar-fill" id="b-roll" style="width:50%;background:var(--accent)"></div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-label">Eye Gaze</div>
+      <div id="eye-viz-wrap">
+        <div>
+          <div class="eye-box"><div class="eye-iris" id="left-iris"></div></div>
+          <div class="eye-label">LEFT</div>
+        </div>
+        <div>
+          <div class="eye-box"><div class="eye-iris" id="right-iris"></div></div>
+          <div class="eye-label">RIGHT</div>
+        </div>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">eyeX</span>
+        <span class="stat-val highlight" id="v-eyeX">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">eyeY</span>
+        <span class="stat-val highlight" id="v-eyeY">—</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-label">Signals</div>
+      <div class="stat-row">
+        <span class="stat-key">deviation</span>
+        <span class="stat-val" id="v-dev">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">gaze score</span>
+        <span class="stat-val" id="v-score">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">away events / 60s</span>
+        <span class="stat-val" id="v-events">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">away duration / 60s</span>
+        <span class="stat-val" id="v-dur">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">oscillations / 30s</span>
+        <span class="stat-val" id="v-osc">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">faceX / faceY</span>
+        <span class="stat-val" id="v-face">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-key">corroborated</span>
+        <span class="stat-val" id="v-corr">—</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- RIGHT -->
+  <div class="right">
+
+    <div class="chart-panel">
+      <div class="chart-title">Deviation over time — thresholds: soft 6 · hard 12</div>
+      <canvas class="chart" id="chart-dev"></canvas>
+    </div>
+
+    <div class="chart-panel">
+      <div class="chart-title">Gaze score (0–100)</div>
+      <canvas class="chart" id="chart-score"></canvas>
+    </div>
+
+    <div class="chart-panel">
+      <div class="chart-title">Eye gaze X/Y · head yaw/pitch (normalized)</div>
+      <canvas class="chart" id="chart-eye"></canvas>
+    </div>
+
+    <div id="log"></div>
+
+  </div>
+</main>
+
+<script>
+// ── Chart helpers ─────────────────────────────────────────────
+const HISTORY = 120  // frames of history
+
+function makeChart(canvasId) {
+  const canvas = document.getElementById(canvasId)
+  const series = {}
+  return {
+    canvas,
+    series,
+    push(key, val, color, dashed) {
+      if (!series[key]) series[key] = { data: [], color, dashed: dashed || false }
+      series[key].data.push(val)
+      if (series[key].data.length > HISTORY) series[key].data.shift()
+    },
+    hline(y, color, label) {
+      if (!series['__hline__' + y]) series['__hline__' + y] = { hline: y, color, label }
+    },
+    draw(yMin, yMax) {
+      const ctx = canvas.getContext('2d')
+      const W = canvas.offsetWidth
+      const H = canvas.offsetHeight
+      canvas.width  = W * devicePixelRatio
+      canvas.height = H * devicePixelRatio
+      ctx.scale(devicePixelRatio, devicePixelRatio)
+
+      ctx.fillStyle = '#0a0a0f'
+      ctx.fillRect(0, 0, W, H)
+
+      const toY = v => H - ((v - yMin) / (yMax - yMin)) * H
+      const toX = (i, len) => (i / (len - 1)) * W
+
+      // hlines
+      for (const k of Object.keys(series)) {
+        const s = series[k]
+        if (!s.hline) continue
+        const y = toY(s.hline)
+        ctx.beginPath()
+        ctx.setLineDash([4, 4])
+        ctx.strokeStyle = s.color
+        ctx.lineWidth = 1
+        ctx.moveTo(0, y); ctx.lineTo(W, y)
+        ctx.stroke()
+        ctx.setLineDash([])
+        if (s.label) {
+          ctx.fillStyle = s.color
+          ctx.font = `9px monospace`
+          ctx.fillText(s.label, 4, y - 3)
+        }
+      }
+
+      // series
+      for (const k of Object.keys(series)) {
+        const s = series[k]
+        if (s.hline) continue
+        if (s.data.length < 2) continue
+        ctx.beginPath()
+        ctx.strokeStyle = s.color
+        ctx.lineWidth = 1.5
+        if (s.dashed) ctx.setLineDash([3, 3])
+        s.data.forEach((v, i) => {
+          const x = toX(i, s.data.length)
+          const y = toY(Math.max(yMin, Math.min(yMax, v)))
+          i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+        })
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+    }
+  }
+}
+
+const chartDev   = makeChart('chart-dev')
+const chartScore = makeChart('chart-score')
+const chartEye   = makeChart('chart-eye')
+
+chartDev.hline(6,  '#f59e0b', 'soft')
+chartDev.hline(12, '#ef4444', 'hard')
+
+// ── Log ──────────────────────────────────────────────────────
+function log(msg, cls) {
+  const el = document.getElementById('log')
+  const e = document.createElement('div')
+  e.className = 'log-entry' + (cls ? ' ' + cls : '')
+  const t = new Date().toLocaleTimeString('en', { hour12: false })
+  e.textContent = `[${t}] ${msg}`
+  el.prepend(e)
+  if (el.children.length > 60) el.lastChild.remove()
+}
+
+// ── State pill ───────────────────────────────────────────────
+const statePill = document.getElementById('state-pill')
+function setStatePill(state) {
+  statePill.className   = ''
+  statePill.textContent = state
+  statePill.classList.add(state)
+}
+
+// ── Eye viz ──────────────────────────────────────────────────
+function setEye(id, x, y) {
+  // x,y in -1..1, map to % within eye box
+  // x: -1=left edge, 1=right edge → 15%..85%
+  // y: -1=top, 1=bottom → 20%..80%
+  const px = 15 + ((x + 1) / 2) * 70
+  const py = 20 + ((y + 1) / 2) * 60
+  const el = document.getElementById(id)
+  el.style.left = px + '%'
+  el.style.top  = py + '%'
+}
+
+// ── Face dot on camera feed ──────────────────────────────────
+function setFaceDot(faceX, faceY) {
+  const wrap = document.getElementById('camera-wrap')
+  const dot  = document.getElementById('face-dot')
+  if (faceX === null) { dot.style.display = 'none'; return }
+  dot.style.display = 'block'
+  // faceX is in 0-1 of original image; video is mirrored so flip x
+  dot.style.left = ((1 - faceX) * 100) + '%'
+  dot.style.top  = (faceY * 100) + '%'
+}
+
+let homeDotSet = false
+function setHomeDot(faceX, faceY) {
+  if (homeDotSet) return
+  homeDotSet = true
+  const dot = document.getElementById('home-dot')
+  dot.style.display = 'block'
+  dot.style.left = ((1 - faceX) * 100) + '%'
+  dot.style.top  = (faceY * 100) + '%'
+  log('Home position locked', 'ok')
+}
+
+// ── Bar helpers ──────────────────────────────────────────────
+function setBar(id, val, min, max, color) {
+  const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100))
+  const el = document.getElementById(id)
+  el.style.width = pct + '%'
+  el.style.background = color || 'var(--accent)'
+}
+
+// ── Render loop ──────────────────────────────────────────────
+function render() {
+  chartDev.draw(-5, 30)
+  chartScore.draw(0, 100)
+  chartEye.draw(-1, 1)
+  requestAnimationFrame(render)
+}
+requestAnimationFrame(render)
+
+// ── Worker ───────────────────────────────────────────────────
+let worker   = null
+let stream   = null
+let animId   = null
+let started  = false
+
+document.getElementById('start-btn').addEventListener('click', async () => {
+  if (started) return
+  started = true
+  document.getElementById('start-btn').remove()
+
+  stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+  const video = document.getElementById('video')
+  video.srcObject = stream
+  await video.play()
+
+  log('Camera ready — loading MediaPipe…')
+  setStatePill('calibrating')
+
+  worker = new Worker('./gaze-worker.js')
+
+  worker.onmessage = (e) => {
+    const msg = e.data
+
+    if (msg.type === 'error') {
+      log('Worker error: ' + msg.message, 'flag')
+      return
+    }
+
+    if (msg.type === 'ready') {
+      log('MediaPipe ready — calibrating…', 'ok')
+      startSendingFrames()
+      return
+    }
+
+    if (msg.type !== 'gaze') return
+
+    // Calibration progress
+    if (msg.state === 'calibrating') {
+      document.getElementById('calib-bar-wrap').style.display = 'block'
+      document.getElementById('calib-bar').style.width = (msg.calibrationProgress || 0) + '%'
+      setStatePill('calibrating')
+      return
+    }
+
+    if (!msg.baselineReady) return
+
+    document.getElementById('calib-bar-wrap').style.display = 'none'
+
+    // State pill
+    setStatePill(msg.state)
+    if (msg.state === 'away')    log(`Away — deviation ${msg.deviation}`, 'flag')
+    if (msg.state === 'absent')  log('Face absent', 'warn')
+
+    // Head bars (center = 50%, ±45° range)
+    const yaw   = msg.yaw   || 0
+    const pitch = msg.pitch || 0
+    document.getElementById('v-yaw').textContent   = yaw   + '°'
+    document.getElementById('v-pitch').textContent = pitch + '°'
+    document.getElementById('v-roll').textContent = (msg.roll ?? 0) + '°'
+setBar('b-roll', msg.roll ?? 0, -45, 45)
+
+    setBar('b-yaw',   yaw,   -45, 45)
+    setBar('b-pitch', pitch, -45, 45)
+
+    // Eye gaze viz
+    const ex = msg.eyeX ?? 0
+    const ey = msg.eyeY ?? 0
+    setEye('left-iris',  ex, ey)
+    setEye('right-iris', ex, ey)
+    document.getElementById('v-eyeX').textContent = msg.eyeX !== null ? msg.eyeX.toFixed(2) : '—'
+    document.getElementById('v-eyeY').textContent = msg.eyeY !== null ? msg.eyeY.toFixed(2) : '—'
+
+    // Corroboration detection (mirror worker logic for display)
+    const headRight = yaw   >  3, headLeft = yaw   < -3
+    const headDown  = pitch >  3, headUp   = pitch < -3
+    const eyeRight  = ex >  0.2,  eyeLeft  = ex < -0.2
+    const eyeDown   = ey >  0.2,  eyeUp    = ey < -0.2
+    const corr = (eyeRight && headRight) || (eyeLeft && headLeft) ||
+                 (eyeDown  && headDown)  || (eyeUp   && headUp)
+    document.getElementById('v-corr').textContent = corr ? '✓ YES' : '—'
+    document.getElementById('v-corr').style.color = corr ? 'var(--away)' : 'var(--muted)'
+
+    // Stats
+    document.getElementById('v-dev').textContent    = msg.deviation ?? '—'
+    document.getElementById('v-score').textContent  = msg.score ?? '—'
+    document.getElementById('v-events').textContent = msg.awayEventCount ?? '—'
+    document.getElementById('v-dur').textContent    = (msg.awayDuration60 ?? '—') + 's'
+    document.getElementById('v-osc').textContent    = msg.oscillations30 ?? '—'
+    document.getElementById('v-face').textContent   = msg.faceX !== undefined
+      ? `${msg.faceX?.toFixed(2)} / ${msg.faceY?.toFixed(2)}` : '—'
+
+    // Face dot
+    setFaceDot(msg.faceX ?? null, msg.faceY ?? null)
+    if (msg.faceX !== null && msg.faceX !== undefined) {
+      // Home dot set after calibration
+      if (msg.baselineReady && !homeDotSet) setHomeDot(msg.faceX, msg.faceY)
+    }
+
+    // Charts
+    chartDev.push('dev', msg.deviation ?? 0, '#6366f1')
+    chartScore.push('score', msg.score ?? 0, '#6366f1')
+    chartEye.push('eyeX',   ex,    '#22c55e')
+    chartEye.push('eyeY',   ey,    '#f59e0b')
+    chartEye.push('headYaw',   yaw   / 45, '#6366f1', true)
+    chartEye.push('headPitch', pitch / 45, '#ef4444', true)
+  }
+
+  worker.onerror = (e) => log('Worker crash: ' + e.message, 'flag')
+})
+
+function startSendingFrames() {
+  const video = document.getElementById('video')
+  let lastTs = 0
+
+  function sendFrame(ts) {
+    animId = requestAnimationFrame(sendFrame)
+    if (ts - lastTs < 33) return  // ~30fps
+    lastTs = ts
+
+    if (video.readyState < 2) return
+
+    let bitmap
+    try {
+      bitmap = createImageBitmap(video)
+    } catch { return }
+
+    bitmap.then(bmp => {
+      worker.postMessage({ type: 'frame', frame: bmp, timestamp: ts }, [bmp])
+    })
+  }
+
+  requestAnimationFrame(sendFrame)
+}
+document.getElementById('start-btn').insertAdjacentHTML('afterend', `
+  <button id="recal-btn" style="display:none;margin:8px auto;padding:8px 20px;background:var(--surface);color:var(--accent);border:1px solid var(--accent);border-radius:6px;font-size:12px;font-family:var(--mono);cursor:pointer;letter-spacing:0.05em;display:block" >
+    ↺ RECALIBRATE
+  </button>
+`)
+
+document.getElementById('recal-btn').addEventListener('click', () => {
+  if (!worker) return
+  homeDotSet = false
+  document.getElementById('home-dot').style.display = 'none'
+  document.getElementById('calib-bar-wrap').style.display = 'block'
+  document.getElementById('calib-bar').style.width = '0%'
+  setStatePill('calibrating')
+  worker.postMessage({ type: 'recalibrate' })
+  log('Recalibrating...', 'warn')
+})
+
+log('Ready — click Start Camera')
+</script>
+</body>
+</html>

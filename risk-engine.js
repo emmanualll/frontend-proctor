@@ -14,13 +14,26 @@ let suspicionStartTime = null
 let lastSuspiciousTime = null
 let lastPhoneZone = null
 let lastPersonZones = []
-let positionHistory = []
 let conditionDurations = {
   phoneVisible: 0,
   personAbsent: 0,
-  multiPerson: 0,
-  candidateAtEdge: 0
+  multiPerson: 0
 }
+
+// ─── Face centroid position tracking ─────────────────────────
+let faceCentroidHistory = []
+let homePosition = null
+const HOME_CALIBRATION_FRAMES = 30
+const DRIFT_THRESHOLD = 0.15
+const DRIFT_SUSTAIN_MS = 8000
+const POSITION_FLAG_COOLDOWN = 90000
+const POSITION_RESOLVE_GRACE = 8000
+let driftStartTime = null
+let activePositionFlag = false
+let lastPositionFlagId = null
+let lastPositionFlagTime = null
+let positionClearStartedAt = null
+
 let lastBehavioralFlagTime = null
 let behavioralClearStartedAt = null
 const BEHAVIORAL_COOLDOWN = 60000
@@ -28,6 +41,17 @@ const BEHAVIORAL_RESOLVE_GRACE = 8000
 const SCORE_INTERVAL_MS = 5000
 let activeBehavioralFlag = false
 let lastBehavioralFlagId = null
+
+// ─── Gaze flag state ─────────────────────────────────────────
+let lastGazeMsg = null              // most recent gaze worker message
+let activeGazeFlag = false
+let lastGazeFlagId = null
+let lastGazeFlagTime = null
+let gazeClearStartedAt = null
+let gazeScoreAccum = 0             // rolling accumulator for direct gaze score injection
+let gazeScoreSamples = 0
+const GAZE_FLAG_COOLDOWN = 90000   // 90s between repeated gaze-only flags
+const GAZE_RESOLVE_GRACE = 10000   // 10s before resolving a gaze flag
 
 export function scoreWindow() {
   const total = signals.framesAnalyzed
@@ -48,6 +72,14 @@ export function scoreWindow() {
   const gazeRatio = signals.gazeAwayCount / total
   if (gazeRatio > 0.6) score += 25
   else if (gazeRatio > 0.3) score += 10
+
+  // Direct gaze score contribution (weighted 40% of raw gaze score, capped at 30pts)
+  // This captures nuanced gaze patterns (oscillations, duration) beyond binary away/not-away
+  if (gazeScoreSamples > 0) {
+    const avgGazeScore = gazeScoreAccum / gazeScoreSamples
+    const gazeContribution = Math.min(30, Math.round(avgGazeScore * 0.4))
+    score += gazeContribution
+  }
 
   return Math.min(score, 100)
 }
@@ -74,31 +106,128 @@ export function updateSamplingRate() {
   else samplingInterval = 200
 }
 
-function getCandidateBaseline() {
-  if (positionHistory.length < 10) return null
-  const centerCount = positionHistory.filter(p => p.zone === 'center').length
-  return centerCount / positionHistory.length
+function medianVal(arr) {
+  const s = [...arr].sort((a, b) => a - b)
+  const m = Math.floor(s.length / 2)
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
-function getCandidateMovement() {
-  if (positionHistory.length < 5) return null
-  const recent = positionHistory.slice(-5)
-  const older = positionHistory.slice(-15, -5)
-  if (older.length === 0) return null
-  const olderCenterRatio = older.filter(p => p.zone === 'center').length / older.length
-  const recentEdgeRatio = recent.filter(p => p.zone !== 'center').length / recent.length
-  if (olderCenterRatio > 0.6 && recentEdgeRatio > 0.5) {
-    const edgeZone = recent.find(p => p.zone !== 'center')?.zone
-    return `Candidate moved from center to ${edgeZone} of frame`
+function getDriftDistance(x, y) {
+  if (!homePosition) return 0
+  const dx = x - homePosition.x
+  const dy = y - homePosition.y
+  return Math.sqrt(dx * dx + dy * dy)
+}
+
+function getDriftDirection(x, y) {
+  if (!homePosition) return null
+  const dx = x - homePosition.x
+  const dy = y - homePosition.y
+  if (Math.abs(dx) >= Math.abs(dy)) return dx > 0 ? 'right' : 'left'
+  return dy > 0 ? 'down' : 'up'
+}
+
+function updateFacePosition(faceX, faceY) {
+  if (faceX === null || faceY === null) return
+
+  // Build home position from first N frames
+  if (!homePosition) {
+    faceCentroidHistory.push({ x: faceX, y: faceY })
+    if (faceCentroidHistory.length >= HOME_CALIBRATION_FRAMES) {
+      homePosition = {
+        x: medianVal(faceCentroidHistory.map(p => p.x)),
+        y: medianVal(faceCentroidHistory.map(p => p.y))
+      }
+      console.log('[position] home position set', homePosition)
+    }
+    return
   }
-  return null
+
+  const now = Date.now()
+  const drift = getDriftDistance(faceX, faceY)
+  const cooldownPassed = !lastPositionFlagTime || (now - lastPositionFlagTime > POSITION_FLAG_COOLDOWN)
+
+  if (drift > DRIFT_THRESHOLD) {
+    if (!driftStartTime) driftStartTime = now
+    positionClearStartedAt = null
+
+    if (!activePositionFlag && cooldownPassed && (now - driftStartTime >= DRIFT_SUSTAIN_MS)) {
+      const direction = getDriftDirection(faceX, faceY)
+      const pct = Math.round(drift * 100)
+      triggerPositionFlag({
+        type: 'BEHAVIORAL',
+        emoji: '🔵',
+        severity: 'LOW',
+        description: `Candidate shifted ${direction} from seated position — ${pct}% drift sustained for ${Math.round((now - driftStartTime) / 1000)}s`,
+        correlated: false
+      })
+    }
+  } else {
+    driftStartTime = null
+    if (activePositionFlag) {
+      if (!positionClearStartedAt) positionClearStartedAt = now
+      if (now - positionClearStartedAt >= POSITION_RESOLVE_GRACE) {
+        resolvePositionFlag()
+      }
+    }
+  }
+}
+
+function triggerPositionFlag(context) {
+  const flagId = Date.now()
+  activePositionFlag = true
+  lastPositionFlagId = flagId
+  lastPositionFlagTime = flagId
+  positionClearStartedAt = null
+
+  const list = document.getElementById('incidents-list')
+  const empty = document.getElementById('empty-state')
+  if (empty) empty.remove()
+
+  const msg = {
+    id: flagId,
+    name: 'position_anomaly',
+    flagType: context.type,
+    emoji: context.emoji,
+    description: context.description,
+    correlated: context.correlated,
+    timestamp: performance.now() * 1000,
+    startTime: suspicionStartTime || window.realTime(),
+    belief: currentRisk / 100,
+    proof: null,
+    severity: context.severity
+  }
+
+  const card = window.createIncidentCard(msg, true)
+  list.insertBefore(card, list.firstChild)
+  window.addFlag(msg)
+  document.getElementById('incident-count').textContent = ++window._incidentCount || 1
+  document.getElementById('incident-count').style.display = 'inline'
+}
+
+function resolvePositionFlag() {
+  const id = lastPositionFlagId
+  if (!id) return
+  const card = document.getElementById(`card-${id}`)
+  if (card) {
+    window.closeIncidentCard(card, {
+      id,
+      startedAt: suspicionStartTime || window.realTime(),
+      timestamp: window.realTime(),
+      belief: currentRisk / 100,
+      proof: null
+    })
+  }
+  window.removeFlag(id)
+  activePositionFlag = false
+  positionClearStartedAt = null
+  lastPositionFlagId = null
 }
 
 function generateFlagContext() {
   const total = signals.framesAnalyzed || 1
   const absentRatio = signals.faceAbsentCount / total
   const phoneRatio = signals.phoneDetectedCount / total
-  const movement = getCandidateMovement()
 
   if (phoneRatio > 0.3 && absentRatio > 0.3) {
     return {
@@ -111,13 +240,6 @@ function generateFlagContext() {
     return {
       type: "CRITICAL", emoji: "🔴", severity: "HIGH",
       description: "Multiple persons and device detected simultaneously — correlated threat",
-      correlated: true
-    }
-  }
-  if (movement && phoneRatio > 0.1) {
-    return {
-      type: "CRITICAL", emoji: "🔴", severity: "HIGH",
-      description: `${movement} while phone visible — correlated threat`,
       correlated: true
     }
   }
@@ -140,20 +262,6 @@ function generateFlagContext() {
     return {
       type: "PRESENCE", emoji: "🟡", severity: "MEDIUM",
       description: `Candidate absent from frame for ${conditionDurations.personAbsent} seconds`,
-      correlated: false
-    }
-  }
-  if (movement) {
-    return {
-      type: "BEHAVIORAL", emoji: "🔵", severity: "LOW",
-      description: movement,
-      correlated: false
-    }
-  }
-  if (conditionDurations.candidateAtEdge >= 8) {
-    return {
-      type: "BEHAVIORAL", emoji: "🔵", severity: "LOW",
-      description: `Candidate positioned at ${lastPersonZones[0] || 'edge'} of frame for ${Math.round(conditionDurations.candidateAtEdge)} seconds — not centered`,
       correlated: false
     }
   }
@@ -222,6 +330,7 @@ const phoneActive = phoneRawConf > 0.35
   results.forEach(r => {
     if (r.condition === 'PERSON_MISSING' && r.state !== 'OK' && !extraPersonActive && !phoneActive && !anyPersonDetected) signals.faceAbsentCount++
     if (r.condition === 'EXTRA_PERSON' && r.state !== 'OK') signals.multipleFacesCount++
+    if (r.condition === 'GAZE_AWAY' && r.state === 'AWAY') signals.gazeAwayCount++
     if (phoneRawConf > 0.35) signals.phoneDetectedCount++
 
   })
@@ -229,10 +338,6 @@ const phoneActive = phoneRawConf > 0.35
   if (phoneZone) lastPhoneZone = phoneZone
   if (personZones.length > 0) lastPersonZones = personZones
 
-  if (lastPersonZones.length > 0) {
-    positionHistory.push({ zone: lastPersonZones[0], time: window.realTime() })
-    if (positionHistory.length > 30) positionHistory.shift()
-  }
 
   if (signals.phoneDetectedCount > 0) conditionDurations.phoneVisible += (samplingInterval / 1000)
   else conditionDurations.phoneVisible = 0
@@ -242,10 +347,6 @@ const phoneActive = phoneRawConf > 0.35
 
   if (signals.multipleFacesCount > 0) conditionDurations.multiPerson += (samplingInterval / 1000)
   else conditionDurations.multiPerson = 0
-
-  const currentZone = personZones.length > 0 ? personZones[0] : 'center'
-  if (currentZone !== 'center') conditionDurations.candidateAtEdge += (samplingInterval / 1000)
-  else conditionDurations.candidateAtEdge = 0
 
   const isSuspicious = signals.faceAbsentCount > 0 ||
     signals.phoneDetectedCount > 0 ||
@@ -273,27 +374,6 @@ export function updateRiskScore(windowScore) {
 
   if (currentRisk >= 30 && !suspicionStartTime) {
     suspicionStartTime = window.realTime()
-  }
-
-  const now = Date.now()
-  const cooldownPassed = !lastBehavioralFlagTime || (now - lastBehavioralFlagTime > BEHAVIORAL_COOLDOWN)
-  const baseline = getCandidateBaseline()
-  const isAbnormal = baseline !== null && baseline > 0.7
-
-  if (conditionDurations.candidateAtEdge >= 15 && isAbnormal) {
-    behavioralClearStartedAt = null
-    if (!activeIncidentId && cooldownPassed) {
-      const context = generateFlagContext()
-      if (context.type === 'BEHAVIORAL') {
-        lastBehavioralFlagTime = now
-        triggerBehavioralFlag(context)
-      }
-    }
-  } else if (activeBehavioralFlag) {
-    if (!behavioralClearStartedAt) behavioralClearStartedAt = now
-    if (now - behavioralClearStartedAt >= BEHAVIORAL_RESOLVE_GRACE) {
-      resolveBehavioralFlag()
-    }
   }
 
   updateSamplingRate()
@@ -338,6 +418,126 @@ export function triggerBehavioralFlag(context) {
   window.addFlag(msg)
 }
 
+export function updateGazeSignals(gaze) {
+  // Binary away count (feeds existing gazeRatio logic)
+  if (gaze.state === 'away' || gaze.state === 'absent') {
+    signals.gazeAwayCount++
+  } else if (gaze.state === 'unstable') {
+    signals.gazeAwayCount += 0.5
+  }
+
+  // Direct gaze score accumulation for scoreWindow()
+  if (typeof gaze.score === 'number') {
+    gazeScoreAccum += gaze.score
+    gazeScoreSamples++
+  }
+
+// Store latest gaze message for flag logic
+  lastGazeMsg = gaze
+
+  // Update face centroid position tracking
+  updateFacePosition(gaze.faceX, gaze.faceY)
+
+  // Check for dedicated gaze BEHAVIORAL flags every frame
+  checkForGazeFlag(gaze)
+}
+
+function checkForGazeFlag(gaze) {
+  const now = Date.now()
+  const cooldownPassed = !lastGazeFlagTime || (now - lastGazeFlagTime > GAZE_FLAG_COOLDOWN)
+
+  // Determine if any gaze threshold is currently breached
+  const awayDurationBreach  = gaze.awayDuration60 > 20
+  const awayEventsBreach    = gaze.awayEventCount >= 4
+  const oscillationBreach   = gaze.oscillations30 >= 6
+  const anyBreach = awayDurationBreach || awayEventsBreach || oscillationBreach
+
+  if (anyBreach && !activeGazeFlag && cooldownPassed) {
+    // Build description for the most severe breach
+    let description
+    if (oscillationBreach && awayDurationBreach) {
+      description = `Rapid gaze switching (${gaze.oscillations30} switches/30s) with ${gaze.awayDuration60}s cumulative away time — possible secondary screen`
+    } else if (oscillationBreach) {
+      description = `Rapid gaze switching detected — ${gaze.oscillations30} direction changes in 30 seconds (possible secondary screen)`
+    } else if (awayEventsBreach && awayDurationBreach) {
+      description = `Candidate looked away ${gaze.awayEventCount} times for ${gaze.awayDuration60}s total in the last minute — repeated pattern`
+    } else if (awayDurationBreach) {
+      description = `Candidate looked away for ${gaze.awayDuration60} seconds in the last minute — exceeds threshold`
+    } else {
+      description = `Candidate looked away ${gaze.awayEventCount} times in 60 seconds — repeated distraction pattern`
+    }
+
+    triggerGazeFlag({
+      type: 'BEHAVIORAL',
+      emoji: '🔵',
+      severity: 'LOW',
+      description,
+      correlated: false
+    })
+  } else if (activeGazeFlag && !anyBreach) {
+    // Start/extend resolve grace period
+    if (!gazeClearStartedAt) gazeClearStartedAt = now
+    if (now - gazeClearStartedAt >= GAZE_RESOLVE_GRACE) {
+      resolveGazeFlag()
+    }
+  } else if (activeGazeFlag && anyBreach) {
+    // Still breached — reset resolve grace
+    gazeClearStartedAt = null
+  }
+}
+
+function triggerGazeFlag(context) {
+  // Gaze flags are independent of position-based behavioral flags — use separate ID tracking
+  const flagId = Date.now()
+  activeGazeFlag = true
+  lastGazeFlagId = flagId
+  lastGazeFlagTime = flagId
+  gazeClearStartedAt = null
+
+  const list = document.getElementById('incidents-list')
+  const empty = document.getElementById('empty-state')
+  if (empty) empty.remove()
+
+  const msg = {
+    id: flagId,
+    name: 'gaze_anomaly',
+    flagType: context.type,
+    emoji: context.emoji,
+    description: context.description,
+    correlated: context.correlated,
+    timestamp: performance.now() * 1000,
+    startTime: suspicionStartTime || window.realTime(),
+    belief: currentRisk / 100,
+    proof: null,
+    severity: context.severity
+  }
+
+  const card = window.createIncidentCard(msg, true)
+  list.insertBefore(card, list.firstChild)
+  window.addFlag(msg)
+  document.getElementById('incident-count').textContent = ++window._incidentCount || 1
+  document.getElementById('incident-count').style.display = 'inline'
+}
+
+function resolveGazeFlag() {
+  const id = lastGazeFlagId
+  if (!id) return
+  const card = document.getElementById(`card-${id}`)
+  if (card) {
+    window.closeIncidentCard(card, {
+      id,
+      startedAt: suspicionStartTime || window.realTime(),
+      timestamp: window.realTime(),
+      belief: currentRisk / 100,
+      proof: null
+    })
+  }
+  window.removeFlag(id)
+  activeGazeFlag = false
+  gazeClearStartedAt = null
+  lastGazeFlagId = null
+}
+
 function resolveBehavioralFlag() {
   const id = lastBehavioralFlagId
   if (!id) return
@@ -368,12 +568,17 @@ setInterval(() => {
     gazeAwayCount: 0,
     phoneDetectedCount: 0
   }
+  // Reset gaze score accumulator each window
+  gazeScoreAccum = 0
+  gazeScoreSamples = 0
 }, SCORE_INTERVAL_MS)
 
 window._signals = signals
 window._currentRisk = () => currentRisk
 window._getRisk = () => currentRisk
 window._setSignals = (key, val) => { signals[key] = val }
-window._positionHistory = () => positionHistory
 window._conditionDurations = () => conditionDurations
-window._getCandidateMovement = getCandidateMovement
+window._homePosition = () => homePosition
+window._positionFlag = () => ({ active: activePositionFlag, id: lastPositionFlagId })
+window._lastGazeMsg = () => lastGazeMsg
+window._gazeFlag = () => ({ active: activeGazeFlag, id: lastGazeFlagId })
