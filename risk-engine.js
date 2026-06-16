@@ -3,7 +3,8 @@ let signals = {
   faceAbsentCount: 0,
   multipleFacesCount: 0,
   gazeAwayCount: 0,
-  phoneDetectedCount: 0
+  phoneDetectedCount: 0,
+  deviceDetectedCount: 0
 }
 
 let currentRisk = 0
@@ -14,6 +15,8 @@ let suspicionStartTime = null
 let lastSuspiciousTime = null
 let lastPhoneZone = null
 let lastPersonZones = []
+let lastDeviceZone = null
+let lastDeviceClass = null
 let conditionDurations = {
   phoneVisible: 0,
   personAbsent: 0,
@@ -50,7 +53,7 @@ let lastGazeFlagTime = null
 let gazeClearStartedAt = null
 let gazeScoreAccum = 0             // rolling accumulator for direct gaze score injection
 let gazeScoreSamples = 0
-const GAZE_FLAG_COOLDOWN = 90000   // 90s between repeated gaze-only flags
+const GAZE_FLAG_COOLDOWN = 30000   // 30s between repeated gaze-only flags
 const GAZE_RESOLVE_GRACE = 10000   // 10s before resolving a gaze flag
 
 export function scoreWindow() {
@@ -69,9 +72,13 @@ export function scoreWindow() {
   if (phoneRatio > 0.3) score += 40
   else if (phoneRatio > 0.1) score += 20
 
-  const gazeRatio = signals.gazeAwayCount / total
-  if (gazeRatio > 0.6) score += 25
-  else if (gazeRatio > 0.3) score += 10
+const gazeRatio = signals.gazeAwayCount / total
+  if (gazeRatio > 0.4) score += 40
+  else if (gazeRatio > 0.2) score += 20
+
+  const deviceRatio = signals.deviceDetectedCount / total
+  if (deviceRatio > 0.3) score += 35
+  else if (deviceRatio > 0.1) score += 15
 
   // Direct gaze score contribution (weighted 40% of raw gaze score, capped at 30pts)
   // This captures nuanced gaze patterns (oscillations, duration) beyond binary away/not-away
@@ -100,9 +107,9 @@ export function buildReasons() {
 }
 
 export function updateSamplingRate() {
-  if (currentRisk < 30) samplingInterval = 2000
-  else if (currentRisk < 60) samplingInterval = 1000
-  else if (currentRisk < 80) samplingInterval = 500
+  if (currentRisk < 50) samplingInterval = 2000
+  else if (currentRisk < 70) samplingInterval = 1000
+  else if (currentRisk < 90) samplingInterval = 500
   else samplingInterval = 200
 }
 
@@ -115,8 +122,7 @@ function medianVal(arr) {
 function getDriftDistance(x, y) {
   if (!homePosition) return 0
   const dx = x - homePosition.x
-  const dy = y - homePosition.y
-  return Math.sqrt(dx * dx + dy * dy)
+  return Math.abs(dx)
 }
 
 function getDriftDirection(x, y) {
@@ -250,6 +256,17 @@ function generateFlagContext() {
       correlated: false
     }
   }
+
+  const deviceRatio = signals.deviceDetectedCount / (signals.framesAnalyzed || 1)
+  if (deviceRatio > 0.3) {
+    return {
+      type: "DEVICE", emoji: "🟠", severity: "HIGH",
+      description: `${lastDeviceClass ? lastDeviceClass.charAt(0).toUpperCase() + lastDeviceClass.slice(1) : 'Electronic device'} detected${lastDeviceZone ? " at " + lastDeviceZone + " of frame" : ""} — unauthorized device visible`,
+      correlated: false
+    }
+  }
+
+
   if (signals.multipleFacesCount > 2) {
     const zone = lastPersonZones[1] ? " at " + lastPersonZones[1] + " of frame" : ""
     return {
@@ -265,6 +282,15 @@ function generateFlagContext() {
       correlated: false
     }
   }
+  const gazeRatio = signals.gazeAwayCount / (signals.framesAnalyzed || 1)
+  if (gazeRatio > 0.3) {
+    return {
+      type: "BEHAVIORAL", emoji: "🔵", severity: "LOW",
+      description: `Candidate gaze away ${Math.round(gazeRatio * 100)}% of the time — sustained distraction`,
+      correlated: false
+    }
+  }
+
   return {
     type: "ANOMALY", emoji: "⚪", severity: "LOW",
     description: "Suspicious behavioral pattern detected",
@@ -319,7 +345,7 @@ export function checkForFlag() {
   }
 }
 
-export function updateSignals(results, phoneRawConf = 0, phoneZone = null, personZones = [], rawPersonCount = 0) {
+export function updateSignals(results, phoneRawConf = 0, phoneZone = null, personZones = [], rawPersonCount = 0, deviceRawConf = 0, deviceZone = null, deviceClass = null) {
   signals.framesAnalyzed++
   const total = signals.framesAnalyzed || 1
 
@@ -332,11 +358,13 @@ const phoneActive = phoneRawConf > 0.35
     if (r.condition === 'EXTRA_PERSON' && r.state !== 'OK') signals.multipleFacesCount++
     if (r.condition === 'GAZE_AWAY' && r.state === 'AWAY') signals.gazeAwayCount++
     if (phoneRawConf > 0.35) signals.phoneDetectedCount++
-
+    if (deviceRawConf > 0.35) signals.deviceDetectedCount++
   })
 
   if (phoneZone) lastPhoneZone = phoneZone
   if (personZones.length > 0) lastPersonZones = personZones
+  if (deviceZone) lastDeviceZone = deviceZone
+  if (deviceClass) lastDeviceClass = deviceClass
 
 
   if (signals.phoneDetectedCount > 0) conditionDurations.phoneVisible += (samplingInterval / 1000)
@@ -356,6 +384,7 @@ const phoneActive = phoneRawConf > 0.35
   window.setBeliefBar('bar-person', 'val-person', signals.faceAbsentCount / total)
   window.setBeliefBar('bar-multi', 'val-multi', signals.multipleFacesCount / total)
   window.setBeliefBar('bar-phone', 'val-phone', signals.phoneDetectedCount / total)
+  window.setBeliefBar('bar-device', 'val-device', signals.deviceDetectedCount / total)
   window.setPill('pill-person', signals.faceAbsentCount / total > 0.3)
   window.setPill('pill-multi', signals.multipleFacesCount > 0)
   window.setPill('pill-phone', signals.phoneDetectedCount / total > 0.1)
@@ -418,28 +447,43 @@ export function triggerBehavioralFlag(context) {
   window.addFlag(msg)
 }
 
+// in risk-engine.js, near your other UI helpers
+function updateGazeUI(gaze) {
+  console.log('gaze state:', gaze.state, 'score:', gaze.score)
+  const belief = Math.max(0, Math.min(1, (typeof gaze.score === 'number' ? gaze.score : 0) / 100));
+
+  window.setBeliefBar('bar-gaze', 'val-gaze', belief);
+
+  const pill = document.getElementById('gaze-state-pill');
+  if (pill) {
+    const state =
+  gaze.state === 'absent' ? 'Absent' :
+  gaze.state === 'away' ? 'Away' :
+  gaze.state === 'glancing' ? 'Glancing' :
+  gaze.state === 'unstable' ? 'Unstable' : 'Focused';
+pill.classList.toggle('away', gaze.state === 'away' || gaze.state === 'absent');
+pill.classList.toggle('glancing', gaze.state === 'glancing' || gaze.state === 'unstable');
+pill.textContent = state;
+  }
+}
+
 export function updateGazeSignals(gaze) {
-  // Binary away count (feeds existing gazeRatio logic)
+  updateGazeUI(gaze); // add this first
+
   if (gaze.state === 'away' || gaze.state === 'absent') {
-    signals.gazeAwayCount++
+    signals.gazeAwayCount++;
   } else if (gaze.state === 'unstable') {
-    signals.gazeAwayCount += 0.5
+    signals.gazeAwayCount += 0.5;
   }
 
-  // Direct gaze score accumulation for scoreWindow()
   if (typeof gaze.score === 'number') {
-    gazeScoreAccum += gaze.score
-    gazeScoreSamples++
+    gazeScoreAccum += gaze.score;
+    gazeScoreSamples++;
   }
 
-// Store latest gaze message for flag logic
-  lastGazeMsg = gaze
-
-  // Update face centroid position tracking
-  updateFacePosition(gaze.faceX, gaze.faceY)
-
-  // Check for dedicated gaze BEHAVIORAL flags every frame
-  checkForGazeFlag(gaze)
+  lastGazeMsg = gaze;
+  updateFacePosition(gaze.faceX, gaze.faceY);
+  checkForGazeFlag(gaze);
 }
 
 function checkForGazeFlag(gaze) {
@@ -447,8 +491,8 @@ function checkForGazeFlag(gaze) {
   const cooldownPassed = !lastGazeFlagTime || (now - lastGazeFlagTime > GAZE_FLAG_COOLDOWN)
 
   // Determine if any gaze threshold is currently breached
-  const awayDurationBreach  = gaze.awayDuration60 > 20
-  const awayEventsBreach    = gaze.awayEventCount >= 4
+  const awayDurationBreach  = gaze.awayDuration60 > 10
+  const awayEventsBreach    = gaze.awayEventCount >= 3
   const oscillationBreach   = gaze.oscillations30 >= 6
   const anyBreach = awayDurationBreach || awayEventsBreach || oscillationBreach
 
@@ -566,7 +610,8 @@ setInterval(() => {
     faceAbsentCount: 0,
     multipleFacesCount: 0,
     gazeAwayCount: 0,
-    phoneDetectedCount: 0
+    phoneDetectedCount: 0,
+    deviceDetectedCount: 0
   }
   // Reset gaze score accumulator each window
   gazeScoreAccum = 0

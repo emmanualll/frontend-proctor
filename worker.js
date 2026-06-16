@@ -430,8 +430,8 @@ const extraPersonSignal = (dets, smoothed) => {
   if (highConf.length >= 2) return 1.0;
   
   // partial person — low confidence but consistently there
-  const partialConf = persons.filter(d => d.score >= 0.45 && d.score < CONFIG.HIGH_THRESHOLD);
-  if (partialConf.length >= 1) return 0.5;
+  const partialConf = persons.filter(d => d.score >= 0.25 && d.score < CONFIG.HIGH_THRESHOLD);
+  if (partialConf.length >= 1) return 0.3;
   
   return 0.0;
 };
@@ -463,12 +463,31 @@ const phoneSignal = (dets, smoothed) => {
   if (conf >= CONFIG.LOW_THRESHOLD) return 0.5
   return 0.0
 }
+const deviceSignal = (dets, smoothed) => {
+  const deviceDets = dets.filter(d => 
+    d.class === 'laptop' || 
+    d.class === 'tv'
+  )
+
+  if (deviceDets.length === 0) return 0.0
+
+  // Take highest confidence across all device classes
+  const bestConf = Math.max(...deviceDets.map(d => d.score))
+  const bestClass = deviceDets.find(d => d.score === bestConf)?.class
+  const smoothedConf = smoothed[bestClass] ?? 0
+
+  if (smoothedConf >= CONFIG.HIGH_THRESHOLD) return 1.0
+  if (smoothedConf >= CONFIG.LOW_THRESHOLD) return 0.5
+  return 0.0
+}
 
 // Main monitor
 const trackers = [
     new ConditionTracker('PERSON_MISSING', personMissingSignal),
     new ConditionTracker('EXTRA_PERSON', extraPersonSignal),
     new ConditionTracker('PHONE', phoneSignal, 0.85),
+    new ConditionTracker('DEVICE', deviceSignal),
+
 ];
 
 function getZone(box) {
@@ -503,22 +522,27 @@ function onDetectionFrame(detections) {
     .filter(d => d.class === 'cell phone')
     .reduce((max, d) => Math.max(max, d.score), 0)
 
-    const phoneDet = detections.find(d => d.class === 'cell phone')
+const phoneDet = detections.find(d => d.class === 'cell phone')
     const phoneZone = phoneDet ? getZone(phoneDet.box) : null
 
     const persons = detections.filter(d => d.class === 'person')
     const personZones = persons.map(d => getZone(d.box))
 
     const personBox = detections.find(d => d.class === 'person' && d.score > 0.5)?.box || null
- 
+
     const overall = results.some(r => r.state === 'RED') ? 'RED'
         : results.some(r => r.state === 'YELLOW') ? 'YELLOW'
             : 'OK';
-    
+
     const rawPersonCount = detections.filter(d => d.class === 'person' && d.score > 0.5).length
 
+    const deviceDets = detections.filter(d => d.class === 'laptop' || d.class === 'tv')
+    const deviceRawConf = deviceDets.reduce((max, d) => Math.max(max, d.score), 0)
+    const bestDeviceDet = deviceDets.reduce((best, d) => (!best || d.score > best.score) ? d : best, null)
+    const deviceZone = bestDeviceDet ? getZone(bestDeviceDet.box) : null
+    const deviceClass = bestDeviceDet?.class || null
 
-    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount } 
+    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass }
 }
 
 async function startProcessing() {

@@ -10,8 +10,8 @@ const { FaceLandmarker, FilesetResolver } = self.$mediapipe;
 
 // ─── Thresholds ──────────────────────────────────────────────
 const CALIBRATION_FRAMES  = 30          // frames to collect baseline
-const SOFT_THRESHOLD      = 10          // deviation → glancing
-const HARD_THRESHOLD      = 17          // deviation → away
+const SOFT_THRESHOLD      = 8         // deviation → glancing
+const HARD_THRESHOLD      = 14         // deviation → away
 const GLANCE_GRACE_MS     = 2000        // must be away this long → away state
 const ABSENT_GRACE_MS     = 1000        // face missing this long → absent
 const FREQUENCY_WINDOW_MS = 60000       // 60s rolling window
@@ -33,6 +33,7 @@ let baselineMAD       = null           // median absolute deviation per axis
 let eyeCalibrating    = false
 let eyeCalibFrames    = []
 let eyeBaseline       = null           // {x, y}
+
 
 // state machine
 let currentState      = 'focused'      // focused | glancing | away | absent | unstable
@@ -259,13 +260,37 @@ function trackOscillation(pitch, yaw) {
 }
 
 // ─── Init ────────────────────────────────────────────────────
+async function resolveAsset(localPath, cdnUrl) {
+  try {
+    const res = await fetch(localPath, { method: 'HEAD' })
+    if (res.ok) {
+      console.log('[gaze-worker] using local asset:', localPath)
+      return localPath
+    }
+  } catch {}
+  console.log('[gaze-worker] local asset not found, falling back to CDN:', cdnUrl)
+  return cdnUrl
+}
+
 async function init() {
-  const vision = await FilesetResolver.forVisionTasks(
+  const wasmPath = await resolveAsset(
+    './mediapipe-local/wasm/vision_wasm_internal.js',
     'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.12/wasm'
   )
+  // forVisionTasks expects the folder, strip filename if local
+  const wasmFolder = wasmPath.endsWith('.js')
+    ? wasmPath.replace('/vision_wasm_internal.js', '')
+    : wasmPath
+
+  const modelPath = await resolveAsset(
+    './mediapipe-local/face_landmarker.task',
+    'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+  )
+
+  const vision = await FilesetResolver.forVisionTasks(wasmFolder)
   landmarker = await FaceLandmarker.createFromOptions(vision, {
     baseOptions: {
-      modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+      modelAssetPath: modelPath,
       delegate: 'GPU'
     },
     outputFaceBlendshapes: false,

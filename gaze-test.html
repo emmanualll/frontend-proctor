@@ -682,7 +682,7 @@ function startSendingFrames() {
 
   function sendFrame(ts) {
     animId = requestAnimationFrame(sendFrame)
-    if (ts - lastTs < 33) return  // ~30fps
+    if (ts - lastTs < 100) return  // ~30fps
     lastTs = ts
 
     if (video.readyState < 2) return

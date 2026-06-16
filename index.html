@@ -1509,12 +1509,25 @@
       </div>
     </div>
 
+    
+<div class="signal-card" id="sigcard-device">
+  <div class="signal-card-top">
+    <div class="signal-icon"><i class="ti ti-device-laptop" aria-hidden="true"></i></div>
+    <span class="signal-name">Device visible</span>
+    <span class="signal-val belief-val" id="val-device">0.00</span>
+  </div>
+  <div class="signal-bar-track">
+    <div class="signal-bar-fill belief-bar-fill" id="bar-device"></div>
+  </div>
+</div>
+
     <div class="gaze-section">
       <div class="gaze-card">
         <div class="gaze-row">
           <div class="gaze-icon"><i class="ti ti-eye" aria-hidden="true"></i></div>
           <span class="gaze-label">Gaze</span>
           <span class="gaze-state" id="gaze-state-pill">Focused</span>
+          <span class="signal-val belief-val" id="val-gaze">0.00</span>
         </div>
         <div class="signal-bar-track">
           <div class="signal-bar-fill" id="bar-gaze" style="width:0%"></div>
@@ -1539,6 +1552,12 @@
         Phone
       </div>
     </div>
+
+    <div style="padding: 0 8px 8px;">
+  <button id="recal-btn" onclick="recalibrateGaze()" style="width:100%;padding:6px;background:transparent;color:var(--text-muted);border:1px solid var(--border);border-radius:var(--radius-md);font-size:11px;font-family:var(--font-mono);cursor:pointer;letter-spacing:0.05em;transition:border-color 0.15s,color 0.15s;" onmouseover="this.style.borderColor='var(--text-sub)';this.style.color='var(--text-main)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-muted)'">
+    ↺ recalibrate gaze
+  </button>
+</div>
 
     <div id="calibration-notice" class="calibration-notice">
       <span class="calib-title">Calibrating Gaze</span>
@@ -1615,7 +1634,6 @@
         </div>
       </div>
     </div>
-
   </div>
 </div>
 
@@ -1636,6 +1654,7 @@
     themeIcon.className = isDark ? 'ti ti-moon' : 'ti ti-sun';
     drawRiskTimeline(); // re-render timeline for new theme colors
   });
+  let lastGazeFrameTime = 0
 
   // Session timer
   let _sessionStart = null;
@@ -1724,6 +1743,17 @@
     if (score >= 30) return colors.amber;
     return colors.low;
   }
+
+
+
+function recalibrateGaze() {
+  const worker = document.getElementById('recal-btn')._gazeWorker
+  if (!worker) return
+  document.getElementById('calibration-notice').style.display = 'flex'
+  document.getElementById('calib-desc').textContent = 'Look straight at the camera...'
+  worker.postMessage({ type: 'recalibrate' })
+}
+
 
   function drawRiskTimeline() {
     const canvas = document.getElementById('risk-timeline');
@@ -1889,6 +1919,7 @@
   import { updateSignals, updateGazeSignals } from './risk-engine.js'
   const worker = new Worker("./worker.js");
   const gazeWorker = new Worker('./gaze-worker.js');
+document.getElementById('recal-btn')._gazeWorker = gazeWorker
   const activeIncidents = new Map();
   let totalIncidents = 0;
 
@@ -1937,16 +1968,20 @@
 } 
   window.realTime = realTime
 
-  function setBeliefBar(barId, valId, belief) {
-    const bar = document.getElementById(barId);
+function setBeliefBar(barId, valId, belief) {
+  const bar = document.getElementById(barId);
+  if (!bar) return;
+
+  const pct = Math.round(belief * 100);
+  bar.style.width = pct + "%";
+  bar.className = "signal-bar-fill belief-bar-fill" +
+    (belief > 0.65 ? " alert" : belief > 0.35 ? " warn" : "");
+
+  if (valId) {
     const val = document.getElementById(valId);
-    if (!bar || !val) return;
-    const pct = Math.round(belief * 100);
-    bar.style.width = pct + "%";
-    bar.className = "signal-bar-fill belief-bar-fill" +
-      (belief > 0.65 ? " alert" : belief > 0.35 ? " warn" : "");
-    val.textContent = belief.toFixed(2);
+    if (val) val.textContent = belief.toFixed(2);
   }
+}
   window.setBeliefBar = setBeliefBar
 
   function setPill(pillId, active) {
@@ -1968,24 +2003,8 @@
     }
   }
 
-  function drawBitmapToCanvas(bitmap, canvas) {
-    if (!bitmap || !canvas) return;
-    canvas.width  = bitmap.width;
-    canvas.height = bitmap.height;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(bitmap, 0, 0);
-    bitmap.close();
-  }
-function getFlagColors(flagType) {
-  const map = {
-    CRITICAL:   { bg: 'var(--critical-bg)',  fg: 'var(--critical-fg)',  bd: 'var(--critical-bd)'  },
-    DEVICE:     { bg: 'var(--device-bg)',    fg: 'var(--device-fg)',    bd: 'var(--device-bd)'    },
-    PRESENCE:   { bg: 'var(--presence-bg)',  fg: 'var(--presence-fg)',  bd: 'var(--presence-bd)'  },
-    BEHAVIORAL: { bg: 'var(--behavioral-bg)',fg: 'var(--behavioral-fg)',bd: 'var(--behavioral-bd)'},
-    ANOMALY:    { bg: 'var(--anomaly-bg)',   fg: 'var(--anomaly-fg)',   bd: 'var(--anomaly-bd)'   }
-  }
-  return map[flagType] || map['ANOMALY']
-} 
+
+
 function addFlag(msg) {
   const empty = document.getElementById("flags-empty")
   if (empty) empty.remove()
@@ -2233,11 +2252,15 @@ worker.onmessage = (e) => {
     return;
   }
   if (msg.type === "update") {
-    updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount);
+    updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount, msg.deviceRawConf, msg.deviceZone, msg.deviceClass)
     window._lastPersonBox = msg.personBox;
 
-    const gazeFrame = new VideoFrame(video);
-    gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: performance.now() }, [gazeFrame]);
+    const now = performance.now()
+if (now - lastGazeFrameTime >= 100) {
+  lastGazeFrameTime = now
+  const gazeFrame = new VideoFrame(video)
+  gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now }, [gazeFrame])
+}
 
     worker.postMessage({
       type: 'riskLevel',
