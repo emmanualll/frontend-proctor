@@ -34,6 +34,15 @@ let eyeCalibrating    = false
 let eyeCalibFrames    = []
 let eyeBaseline       = null           // {x, y}
 
+// eye alert tracking
+let eyeAlertEvents    = []             // timestamps of significant eye movements
+let lastEyeAlertSent  = 0             // last time we sent a 60s summary
+let eyeGazeStart      = null          // when current sustained corner-gaze episode began
+let lastEyeGazeCountAt = null         // timestamp of the last tick counted within this episode
+const EYE_ALERT_WINDOW_MS    = 60000
+const EYE_ALERT_THRESHOLD    = 5
+const EYE_MAGNITUDE_THRESHOLD = 0.22
+const EYE_SUSTAIN_MS         = 1500
 
 // state machine
 let currentState      = 'focused'      // focused | glancing | away | absent | unstable
@@ -46,6 +55,10 @@ let awayEvents        = []             // timestamps of away events (last 60s)
 let awayDurations     = []             // {start, end} of away periods (last 60s)
 let directionSwitches = []             // timestamps of direction switches (last 30s)
 let lastDirection     = null           // 'left'|'right'|'up'|'down'|null
+
+let irisSmoothing = []
+const IRIS_SMOOTH_FRAMES = 6
+
 
 // ─── Math helpers ────────────────────────────────────────────
 function median(arr) {
@@ -129,7 +142,75 @@ function computeEyeGaze(landmarks) {
   const rightGazeY = rightSpanY > 0 ? (rightIris.y - rightTop.y) / rightSpanY : 0.5
   const gazeY = ((leftGazeY + rightGazeY) / 2) * 2 - 1
 
-  return { x: gazeX, y: gazeY }
+  irisSmoothing.push({ x: gazeX, y: gazeY })
+if (irisSmoothing.length > IRIS_SMOOTH_FRAMES) irisSmoothing.shift()
+const avgX = irisSmoothing.reduce((s, f) => s + f.x, 0) / irisSmoothing.length
+const avgY = irisSmoothing.reduce((s, f) => s + f.y, 0) / irisSmoothing.length
+const leftOpenness  = Math.abs(leftBottom.y - leftTop.y) / (leftSpanY || 0.01)
+  const rightOpenness = Math.abs(rightBottom.y - rightTop.y) / (rightSpanY || 0.01)
+  if ((leftOpenness + rightOpenness) / 2 < 0.15) return null
+
+  return { x: avgX, y: avgY }
+}
+
+
+function checkEyeAlerts(calibratedEyeGaze, now) {
+  if (!calibratedEyeGaze) return
+  if (calibratedEyeGaze) {
+    const mag = Math.sqrt(calibratedEyeGaze.x ** 2 + calibratedEyeGaze.y ** 2)
+    if (mag > 0.1) console.log('[eye] x:', calibratedEyeGaze.x.toFixed(3), 'y:', calibratedEyeGaze.y.toFixed(3), 'mag:', mag.toFixed(3), '| events in window:', eyeAlertEvents.length, '/ need:', EYE_ALERT_THRESHOLD)
+  }
+  if (currentState !== 'focused' && currentState !== 'glancing') return
+
+  // Require both eyes to agree — magnitude check on combined signal
+  const magnitude = Math.sqrt(
+    calibratedEyeGaze.x * calibratedEyeGaze.x +
+    calibratedEyeGaze.y * calibratedEyeGaze.y
+  )
+
+  if (magnitude > EYE_MAGNITUDE_THRESHOLD) {
+    if (eyeGazeStart === null) {
+      eyeGazeStart = now
+      lastEyeGazeCountAt = now
+    }
+    // Re-arms every EYE_SUSTAIN_MS within the same continuous episode,
+    // so a long stare keeps accumulating events instead of counting once.
+    if (now - lastEyeGazeCountAt >= EYE_SUSTAIN_MS) {
+      eyeAlertEvents.push(now)
+      lastEyeGazeCountAt = now
+      console.log('[eye] sustained gaze tick counted — episode age:', Math.round(now - eyeGazeStart), 'ms | total events:', eyeAlertEvents.length, '/ need:', EYE_ALERT_THRESHOLD)
+    }
+  } else {
+    // Eyes returned to center — reset episode
+    eyeGazeStart = null
+    lastEyeGazeCountAt = null
+  }
+
+  // Prune to rolling 60s window — events older than 60s fall off naturally
+  eyeAlertEvents = eyeAlertEvents.filter(t => t > now - EYE_ALERT_WINDOW_MS)
+
+  const count = eyeAlertEvents.length
+
+  // Fire as soon as threshold is crossed, with a cooldown so it doesn't
+  // re-fire every single frame while still above threshold
+  const ALERT_COOLDOWN_MS = 30000
+  if (count >= EYE_ALERT_THRESHOLD && (now - lastEyeAlertSent >= ALERT_COOLDOWN_MS)) {
+    lastEyeAlertSent = now
+
+    const severity = count >= 10 ? 'high' : count >= 8 ? 'medium' : 'low'
+    const message = count >= 10
+      ? `Candidate's eyes were highly active while appearing focused`
+      : count >= 8
+      ? `Candidate showed excessive eye movement — possible screen scanning`
+      : `Candidate showed frequent eye movement while focused`
+
+    self.postMessage({
+      type: 'eyeAlert',
+      count,
+      severity,
+      message
+    })
+  }
 }
 
 function getDirection(pitch, yaw) {
@@ -376,13 +457,14 @@ const faceY = landmarks ? landmarks[4].y : null
   }
 
 const eyeGaze = computeEyeGaze(landmarks)
+const now2 = Date.now()
 
   // Silent eye baseline collection — only accept frames where head is stable
   if (eyeCalibrating && eyeGaze) {
     const headDeviation = computeDeviation(pitch, yaw, roll, null)
     if (headDeviation < SOFT_THRESHOLD) {
       eyeCalibFrames.push({ x: eyeGaze.x, y: eyeGaze.y })
-      if (eyeCalibFrames.length >= 20) {
+      if (eyeCalibFrames.length >= 50) {
         eyeBaseline = {
           x: median(eyeCalibFrames.map(f => f.x)),
           y: median(eyeCalibFrames.map(f => f.y))
@@ -402,6 +484,7 @@ const eyeGaze = computeEyeGaze(landmarks)
   const deviation = computeDeviation(pitch, yaw, roll, calibratedEyeGaze)
   updateState(deviation, true, now)
   trackOscillation(pitch, yaw)
+  checkEyeAlerts(calibratedEyeGaze, now2)
 
   self.postMessage({
     type: 'gaze',
@@ -415,8 +498,8 @@ const eyeGaze = computeEyeGaze(landmarks)
     pitch: Math.round(pitch),
     yaw:   Math.round(yaw),
     roll: Math.round(roll),
-    eyeX: eyeGaze ? Math.round(eyeGaze.x * 100) / 100 : null,
-    eyeY: eyeGaze ? Math.round(eyeGaze.y * 100) / 100 : null,
+    eyeX: calibratedEyeGaze ? Math.round(calibratedEyeGaze.x * 100) / 100 : null,
+eyeY: calibratedEyeGaze ? Math.round(calibratedEyeGaze.y * 100) / 100 : null,
     faceX,
     faceY
   })

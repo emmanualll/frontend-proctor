@@ -45,6 +45,36 @@ const SCORE_INTERVAL_MS = 5000
 let activeBehavioralFlag = false
 let lastBehavioralFlagId = null
 
+// ─── Eye tracking ─────────────────────────────────────────────
+let eyeTrackingEnabled = true
+export function setEyeTracking(enabled) { eyeTrackingEnabled = enabled }
+
+export function updateEyeAlerts(msg) {
+  console.log('updateEyeAlerts called, eyeTrackingEnabled =', eyeTrackingEnabled, msg)
+  if (!eyeTrackingEnabled) return
+
+  const colors = {
+    low:    { bg: '#1e1b4b', border: '#6366f1', text: '#a5b4fc' },
+    medium: { bg: '#451a03', border: '#f59e0b', text: '#fcd34d' },
+    high:   { bg: '#450a0a', border: '#ef4444', text: '#fca5a5' }
+  }
+  const c = colors[msg.severity] || colors.low
+
+  const toast = document.createElement('div')
+  toast.style.cssText = `
+    position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+    padding:10px 16px; border-radius:8px; font-size:12px;
+    font-family:var(--font-mono); border:1px solid ${c.border};
+    background:${c.bg}; color:${c.text}; z-index:9999;
+    display:flex; align-items:center; gap:8px;
+    animation:slideUp 0.2s ease; pointer-events:none;
+  `
+  toast.innerHTML = `👁 <strong>${msg.count} eye movements</strong> — ${msg.message}`
+  document.body.appendChild(toast)
+  console.log('toast appended', toast)
+  setTimeout(() => toast.remove(), 10000)
+}
+
 // ─── Gaze flag state ─────────────────────────────────────────
 let lastGazeMsg = null              // most recent gaze worker message
 let activeGazeFlag = false
@@ -234,6 +264,7 @@ function generateFlagContext() {
   const total = signals.framesAnalyzed || 1
   const absentRatio = signals.faceAbsentCount / total
   const phoneRatio = signals.phoneDetectedCount / total
+  const deviceRatio = signals.deviceDetectedCount / total
 
   if (phoneRatio > 0.3 && absentRatio > 0.3) {
     return {
@@ -257,7 +288,14 @@ function generateFlagContext() {
     }
   }
 
-  const deviceRatio = signals.deviceDetectedCount / (signals.framesAnalyzed || 1)
+if (signals.multipleFacesCount > 2 && deviceRatio > 0.3) {
+    return {
+      type: "CRITICAL", emoji: "🔴", severity: "HIGH",
+      description: `Second person detected alongside ${lastDeviceClass || 'device'} — correlated threat`,
+      correlated: true
+    }
+  }
+
   if (deviceRatio > 0.3) {
     return {
       type: "DEVICE", emoji: "🟠", severity: "HIGH",
@@ -299,6 +337,7 @@ function generateFlagContext() {
 }
 
 export function checkForFlag() {
+  console.log('checkForFlag called, risk:', currentRisk, 'activeIncidentId:', activeIncidentId)
   if (currentRisk > 60) {
     if (!activeIncidentId) {
       activeIncidentId = Date.now()
@@ -388,10 +427,11 @@ const phoneActive = phoneRawConf > 0.35
   window.setPill('pill-person', signals.faceAbsentCount / total > 0.3)
   window.setPill('pill-multi', signals.multipleFacesCount > 0)
   window.setPill('pill-phone', signals.phoneDetectedCount / total > 0.1)
-  console.log("signals:", JSON.stringify(signals), "risk:", currentRisk)
+  //console.log("signals:", JSON.stringify(signals), "risk:", currentRisk)
 }
 
 export function updateRiskScore(windowScore) {
+    //console.log('updateRiskScore called, windowScore:', windowScore, 'currentRisk:', currentRisk)
   if (windowScore > 0) {
     currentRisk = Math.min(100, Math.max(windowScore, currentRisk + windowScore * 0.35))
   } else {

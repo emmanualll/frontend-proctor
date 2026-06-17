@@ -3,3 +3,5 @@ static-files/
 worker-compare.js
 
 mediapipe-local/
+
+mediapipe.js

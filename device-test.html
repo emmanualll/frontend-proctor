@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>YOLO26 Device Detection Test</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0a0a0b;
+      color: #f0ede8;
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 20px;
+      gap: 24px;
+      min-height: 100vh;
+    }
+
+    h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: #3b82f6;
+    }
+
+    #status {
+      font-size: 12px;
+      color: #9b9b96;
+      font-family: monospace;
+    }
+
+    #status.ready { color: #22c55e; }
+    #status.error { color: #ef4444; }
+
+    .drop-zone {
+      width: 100%;
+      max-width: 640px;
+      border: 2px dashed rgba(255,255,255,0.15);
+      border-radius: 12px;
+      padding: 40px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s;
+      color: #6b6b67;
+    }
+
+    .drop-zone:hover, .drop-zone.drag-over {
+      border-color: #3b82f6;
+      color: #9b9b96;
+    }
+
+    .drop-zone input { display: none; }
+
+    #preview-wrap {
+      position: relative;
+      display: none;
+      max-width: 640px;
+      width: 100%;
+    }
+
+    #preview {
+      width: 100%;
+      border-radius: 8px;
+      display: block;
+    }
+
+    #overlay {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+    }
+
+    #results {
+      width: 100%;
+      max-width: 640px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .result-card {
+      background: #111113;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .result-card.device {
+      border-color: rgba(245,158,11,0.4);
+      background: rgba(245,158,11,0.06);
+    }
+
+    .result-card.person {
+      border-color: rgba(59,130,246,0.4);
+      background: rgba(59,130,246,0.06);
+    }
+
+    .result-label {
+      font-weight: 600;
+      font-size: 13px;
+      text-transform: capitalize;
+      flex: 1;
+    }
+
+    .result-conf {
+      font-family: monospace;
+      font-size: 12px;
+      color: #9b9b96;
+    }
+
+    .result-zone {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.06);
+      color: #9b9b96;
+    }
+
+    .conf-bar {
+      width: 80px;
+      height: 4px;
+      background: rgba(255,255,255,0.08);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .conf-bar-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: #3b82f6;
+      transition: width 0.3s;
+    }
+
+    .conf-bar-fill.high { background: #22c55e; }
+    .conf-bar-fill.mid  { background: #f59e0b; }
+    .conf-bar-fill.low  { background: #ef4444; }
+
+    #summary {
+      width: 100%;
+      max-width: 640px;
+      background: #111113;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-family: monospace;
+      font-size: 12px;
+      color: #9b9b96;
+      display: none;
+    }
+
+    #summary .hi { color: #f0ede8; font-weight: 600; }
+    #summary .device-hit { color: #f59e0b; }
+    #summary .no-hit { color: #6b6b67; }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-left: 6px;
+    }
+    .tag.detected { background: rgba(245,158,11,0.15); color: #fcd34d; border: 1px solid #f59e0b; }
+    .tag.not-detected { background: rgba(255,255,255,0.04); color: #6b6b67; border: 1px solid rgba(255,255,255,0.08); }
+  </style>
+</head>
+<body>
+
+  <h1>YOLO26 — Electronic Device Detection Test</h1>
+  <div id="status">Loading model...</div>
+
+  <div class="drop-zone" id="drop-zone">
+    <input type="file" id="file-input" accept="image/*" />
+    <p>Drop an image here or click to upload</p>
+    <p style="font-size:11px; margin-top:6px;">Supports JPG, PNG, WEBP</p>
+  </div>
+
+  <div id="preview-wrap">
+    <img id="preview" />
+    <canvas id="overlay"></canvas>
+  </div>
+
+  <div id="summary"></div>
+  <div id="results"></div>
+
+  <script type="module">
+    // ── Config ──────────────────────────────────────────────────
+    const MODEL_PATH = 'proctor-project/static-files/yolo26s.onnx'
+    const MODEL_SIZE = 640
+    const CONF_THRESHOLD = 0.25
+
+    const DEVICE_CLASSES = ['laptop', 'tv', 'keyboard', 'mouse', 'remote']
+    const LABELS = [
+      "person","bicycle","car","motorcycle","airplane","bus","train","truck","boat",
+      "traffic light","fire hydrant","stop sign","parking meter","bench","bird","cat",
+      "dog","horse","sheep","cow","elephant","bear","zebra","giraffe","backpack",
+      "umbrella","handbag","tie","suitcase","frisbee","skis","snowboard","sports ball",
+      "kite","baseball bat","baseball glove","skateboard","surfboard","tennis racket",
+      "bottle","wine glass","cup","fork","knife","spoon","bowl","banana","apple",
+      "sandwich","orange","broccoli","carrot","hot dog","pizza","donut","cake",
+      "chair","couch","potted plant","bed","dining table","toilet","tv","laptop",
+      "mouse","remote","keyboard","cell phone","microwave","oven","toaster","sink",
+      "refrigerator","book","clock","vase","scissors","teddy bear","hair drier","toothbrush"
+    ]
+
+    // ── Load ONNX Runtime + Model ────────────────────────────────
+    const ortScript = document.createElement('script')
+    ortScript.src = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/ort.min.js'
+    document.head.appendChild(ortScript)
+
+    const statusEl = document.getElementById('status')
+
+    let session = null
+
+    ortScript.onload = async () => {
+      ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/'
+      try {
+        statusEl.textContent = 'Loading YOLO26 model...'
+        session = await ort.InferenceSession.create(MODEL_PATH, {
+          executionProviders: ['webgpu', 'wasm']
+        })
+        statusEl.textContent = 'Model ready — upload an image'
+        statusEl.className = 'ready'
+      } catch (e) {
+        statusEl.textContent = 'Model load failed: ' + e.message
+        statusEl.className = 'error'
+      }
+    }
+
+    // ── Drop zone ────────────────────────────────────────────────
+    const dropZone = document.getElementById('drop-zone')
+    const fileInput = document.getElementById('file-input')
+
+    dropZone.addEventListener('click', () => fileInput.click())
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over') })
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'))
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault()
+      dropZone.classList.remove('drag-over')
+      const file = e.dataTransfer.files[0]
+      if (file) handleImage(file)
+    })
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files[0]) handleImage(fileInput.files[0])
+    })
+
+    // ── Handle image ─────────────────────────────────────────────
+    async function handleImage(file) {
+      if (!session) {
+        statusEl.textContent = 'Model not ready yet, please wait...'
+        return
+      }
+
+      statusEl.textContent = 'Running inference...'
+      statusEl.className = ''
+
+      const img = document.getElementById('preview')
+      const wrap = document.getElementById('preview-wrap')
+
+      const url = URL.createObjectURL(file)
+      img.src = url
+      await new Promise(r => img.onload = r)
+      wrap.style.display = 'block'
+
+      // Preprocess
+      const canvas = document.createElement('canvas')
+      canvas.width = MODEL_SIZE
+      canvas.height = MODEL_SIZE
+      const ctx = canvas.getContext('2d')
+
+      const scale = Math.min(MODEL_SIZE / img.naturalWidth, MODEL_SIZE / img.naturalHeight)
+      const nw = Math.round(img.naturalWidth * scale)
+      const nh = Math.round(img.naturalHeight * scale)
+      const dx = (MODEL_SIZE - nw) / 2
+      const dy = (MODEL_SIZE - nh) / 2
+
+      ctx.fillStyle = 'black'
+      ctx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE)
+      ctx.drawImage(img, dx, dy, nw, nh)
+
+      const imageData = ctx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE)
+      const data = imageData.data
+      const input = new Float32Array(3 * MODEL_SIZE * MODEL_SIZE)
+
+      for (let y = 0; y < MODEL_SIZE; y++) {
+        for (let x = 0; x < MODEL_SIZE; x++) {
+          const idx = (y * MODEL_SIZE + x) * 4
+          input[0 * MODEL_SIZE * MODEL_SIZE + y * MODEL_SIZE + x] = data[idx]     / 255
+          input[1 * MODEL_SIZE * MODEL_SIZE + y * MODEL_SIZE + x] = data[idx + 1] / 255
+          input[2 * MODEL_SIZE * MODEL_SIZE + y * MODEL_SIZE + x] = data[idx + 2] / 255
+        }
+      }
+
+      const tensor = new ort.Tensor('float32', input, [1, 3, MODEL_SIZE, MODEL_SIZE])
+      const results = await session.run({ images: tensor })
+      const output = results[Object.keys(results)[0]]
+      const detections = decode(output)
+
+      // Scale boxes back to display image coords
+      const dispW = img.clientWidth
+      const dispH = img.clientHeight
+      const scaleX = dispW / MODEL_SIZE
+      const scaleY = dispH / MODEL_SIZE
+      const offX   = dx * scaleX
+      const offY   = dy * scaleY
+
+      drawBoxes(detections, scaleX, scaleY, offX, offY)
+      showResults(detections)
+
+      statusEl.textContent = `Done — ${detections.length} detections`
+      statusEl.className = 'ready'
+    }
+
+    // ── Decode YOLO26 output ─────────────────────────────────────
+    function decode(output) {
+      const data = output.data
+      const numBoxes = output.dims[1]
+      const results = []
+
+      for (let i = 0; i < numBoxes; i++) {
+        const x1   = data[i * 6 + 0]
+        const y1   = data[i * 6 + 1]
+        const x2   = data[i * 6 + 2]
+        const y2   = data[i * 6 + 3]
+        const conf = data[i * 6 + 4]
+        const cls  = Math.round(data[i * 6 + 5])
+
+        if (conf >= CONF_THRESHOLD) {
+          results.push({
+            class: LABELS[cls] || 'unknown',
+            score: conf,
+            box: { x1, y1, x2, y2 }
+          })
+        }
+      }
+
+      // Simple NMS
+      return nms(results)
+    }
+
+    function nms(dets, iouThreshold = 0.45) {
+      dets.sort((a, b) => b.score - a.score)
+      const kept = []
+      while (dets.length) {
+        const cur = dets.shift()
+        kept.push(cur)
+        dets = dets.filter(d => iou(cur.box, d.box) < iouThreshold)
+      }
+      return kept
+    }
+
+    function iou(a, b) {
+      const x1 = Math.max(a.x1, b.x1), y1 = Math.max(a.y1, b.y1)
+      const x2 = Math.min(a.x2, b.x2), y2 = Math.min(a.y2, b.y2)
+      const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1)
+      const areaA = (a.x2 - a.x1) * (a.y2 - a.y1)
+      const areaB = (b.x2 - b.x1) * (b.y2 - b.y1)
+      return inter / (areaA + areaB - inter)
+    }
+
+    function getZone(box) {
+      const cx = (box.x1 + box.x2) / 2
+      const cy = (box.y1 + box.y2) / 2
+      const zones = []
+      if (cx < 213) zones.push('left')
+      else if (cx > 426) zones.push('right')
+      else zones.push('center')
+      if (cy < 213) zones.push('top')
+      else if (cy > 426) zones.push('bottom')
+      return zones.join('-')
+    }
+
+    // ── Draw boxes on overlay canvas ─────────────────────────────
+    function drawBoxes(detections, scaleX, scaleY, offX, offY) {
+      const img    = document.getElementById('preview')
+      const canvas = document.getElementById('overlay')
+      canvas.width  = img.clientWidth
+      canvas.height = img.clientHeight
+      const ctx = canvas.getContext('2d')
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+      for (const det of detections) {
+        const isDevice = DEVICE_CLASSES.includes(det.class)
+        const isPhone  = det.class === 'cell phone'
+        const isPerson = det.class === 'person'
+
+        const color = isDevice ? '#f59e0b' : isPhone ? '#ef4444' : isPerson ? '#3b82f6' : 'rgba(255,255,255,0.3)'
+
+        const x = det.box.x1 * scaleX - offX * 0
+        const y = det.box.y1 * scaleY - offY * 0
+        const w = (det.box.x2 - det.box.x1) * scaleX
+        const h = (det.box.y2 - det.box.y1) * scaleY
+
+        // Scale properly from model space to display space
+        const sx = det.box.x1 / MODEL_SIZE * img.clientWidth
+        const sy = det.box.y1 / MODEL_SIZE * img.clientHeight
+        const sw = (det.box.x2 - det.box.x1) / MODEL_SIZE * img.clientWidth
+        const sh = (det.box.y2 - det.box.y1) / MODEL_SIZE * img.clientHeight
+
+        ctx.strokeStyle = color
+        ctx.lineWidth = 2
+        ctx.strokeRect(sx, sy, sw, sh)
+
+        // Label
+        ctx.fillStyle = color
+        ctx.font = 'bold 12px monospace'
+        const label = `${det.class} ${(det.score * 100).toFixed(0)}%`
+        const tw = ctx.measureText(label).width
+        ctx.fillRect(sx, sy - 18, tw + 8, 18)
+        ctx.fillStyle = '#000'
+        ctx.fillText(label, sx + 4, sy - 4)
+      }
+    }
+
+    // ── Show results list ─────────────────────────────────────────
+    function showResults(detections) {
+      const resultsEl = document.getElementById('results')
+      const summaryEl = document.getElementById('summary')
+      resultsEl.innerHTML = ''
+
+      // Summary box
+      const deviceHits = detections.filter(d => DEVICE_CLASSES.includes(d.class))
+      const phoneHits  = detections.filter(d => d.class === 'cell phone')
+
+      summaryEl.style.display = 'block'
+      summaryEl.innerHTML = `
+        <div style="margin-bottom:8px"><span class="hi">Summary</span></div>
+        <div>Total detections: <span class="hi">${detections.length}</span></div>
+        <div style="margin-top:6px">Electronic devices (non-phone):</div>
+        ${DEVICE_CLASSES.map(cls => {
+          const hit = deviceHits.find(d => d.class === cls)
+          return `<div style="margin-left:12px;margin-top:3px">
+            ${cls}
+            <span class="tag ${hit ? 'detected' : 'not-detected'}">${hit ? `✓ ${(hit.score*100).toFixed(0)}% · ${getZone(hit.box)}` : '✗ not detected'}</span>
+          </div>`
+        }).join('')}
+        <div style="margin-top:6px">
+          Cell phone: <span class="tag ${phoneHits.length ? 'detected' : 'not-detected'}">${phoneHits.length ? `✓ ${(phoneHits[0].score*100).toFixed(0)}%` : '✗ not detected'}</span>
+        </div>
+      `
+
+      // Per-detection cards — prioritise devices + person, then rest
+      const priority = [...detections].sort((a, b) => {
+        const aScore = DEVICE_CLASSES.includes(a.class) ? 2 : a.class === 'person' ? 1 : 0
+        const bScore = DEVICE_CLASSES.includes(b.class) ? 2 : b.class === 'person' ? 1 : 0
+        return bScore - aScore || b.score - a.score
+      })
+
+      for (const det of priority) {
+        const isDevice = DEVICE_CLASSES.includes(det.class)
+        const isPerson = det.class === 'person'
+        const card = document.createElement('div')
+        card.className = `result-card${isDevice ? ' device' : isPerson ? ' person' : ''}`
+
+        const pct = Math.round(det.score * 100)
+        const fillClass = pct >= 70 ? 'high' : pct >= 45 ? 'mid' : 'low'
+
+        card.innerHTML = `
+          <span class="result-label">${det.class}</span>
+          <span class="result-zone">${getZone(det.box)}</span>
+          <div class="conf-bar"><div class="conf-bar-fill ${fillClass}" style="width:${pct}%"></div></div>
+          <span class="result-conf">${pct}%</span>
+        `
+        resultsEl.appendChild(card)
+      }
+
+      if (detections.length === 0) {
+        resultsEl.innerHTML = '<div style="color:#6b6b67;text-align:center;font-size:12px">No detections above threshold</div>'
+      }
+    }
+  </script>
+</body>
+</html>

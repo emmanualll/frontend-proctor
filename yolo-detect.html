@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  body { background:#111; color:#eee; font-family:monospace; padding:16px; }
+  video { width:400px; border:1px solid #333; display:block; margin-bottom:12px; }
+  #log { font-size:12px; line-height:1.8; }
+  .high { color:#ef4444; }
+  .mid  { color:#f59e0b; }
+  .low  { color:#6b7280; }
+</style>
+</head>
+<body>
+<video id="v" autoplay muted playsinline></video>
+<div id="log">loading model...</div>
+
+<script>
+const worker = new Worker('./worker.js')
+const log = document.getElementById('log')
+
+worker.onmessage = e => {
+  const msg = e.data
+  if (typeof msg === 'string') { log.textContent = msg; start(); return }
+  if (msg.type !== 'update') return
+
+  // collect all detections from raw — we need to hook into worker output
+  // worker only sends processed results, so show what we can
+  const lines = []
+  if (msg.phoneRawConf > 0) lines.push(`<span class="${msg.phoneRawConf > 0.7 ? 'high' : msg.phoneRawConf > 0.4 ? 'mid' : 'low'}">cell phone: ${msg.phoneRawConf.toFixed(3)}</span>`)
+  if (msg.deviceRawConf > 0) lines.push(`<span class="${msg.deviceRawConf > 0.7 ? 'high' : msg.deviceRawConf > 0.4 ? 'mid' : 'low'}">${msg.deviceClass}: ${msg.deviceRawConf.toFixed(3)}</span>`)
+  msg.results.forEach(r => {
+    lines.push(`${r.condition}: <span class="${r.state === 'RED' ? 'high' : r.state === 'YELLOW' ? 'mid' : 'low'}">${r.state} (ev: ${r.evidence.toFixed(2)})</span>`)
+  })
+  log.innerHTML = lines.join('<br>') || 'nothing detected'
+}
+
+async function start() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width:640, height:480 } })
+  document.getElementById('v').srcObject = stream
+  const video = document.getElementById('v')
+  await video.play()
+  setInterval(() => {
+    const frame = new VideoFrame(video)
+    worker.postMessage({ type: 'frame', frame }, [frame])
+  }, 500)
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Eye Tracking Debug</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0a0f;
+    --surface: #12121a;
+    --border: #1e1e2e;
+    --text: #e2e2f0;
+    --muted: #555570;
+    --accent: #6366f1;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --mono: 'JetBrains Mono', monospace;
+  }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, sans-serif; font-size: 13px; height: 100vh; display: grid; grid-template-columns: 340px 1fr; }
+
+  /* LEFT */
+  .left { border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; }
+  .section { padding: 14px; border-bottom: 1px solid var(--border); }
+  .section-label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin-bottom: 10px; }
+
+  video { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 6px; background: #000; transform: scaleX(-1); display: block; }
+
+  /* Phase indicator */
+  .phase { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); margin-bottom: 8px; }
+  .phase-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .phase-dot.active { background: var(--accent); box-shadow: 0 0 6px var(--accent); animation: pulse 1.2s infinite; }
+  .phase-dot.done { background: var(--ok); }
+  .phase-text { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .phase-text.active { color: var(--text); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  /* Stats */
+  .stat { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--border); }
+  .stat:last-child { border: none; }
+  .stat-k { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .stat-v { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--accent); }
+  .stat-v.ok { color: var(--ok); }
+  .stat-v.warn { color: var(--warn); }
+  .stat-v.danger { color: var(--danger); }
+
+  /* Eye viz */
+  .eyes { display: flex; gap: 16px; justify-content: center; padding: 8px 0; }
+  .eye-wrap { text-align: center; }
+  .eye { width: 90px; height: 44px; border: 1.5px solid var(--border); border-radius: 50%; background: var(--surface); position: relative; }
+  .iris { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left 0.06s, top 0.06s; box-shadow: 0 0 4px var(--accent); }
+  .iris.triggered { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  .eye-lbl { font-family: var(--mono); font-size: 9px; color: var(--muted); margin-top: 4px; }
+
+  /* Magnitude bar */
+  .mag-wrap { margin: 6px 0; }
+  .mag-label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; margin-bottom: 4px; }
+  .mag-label span:first-child { color: var(--muted); }
+  .mag-track { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; position: relative; }
+  .mag-fill { height: 100%; border-radius: 3px; transition: width 0.1s, background 0.1s; background: var(--accent); }
+  .threshold-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--danger); opacity: 0.7; }
+
+  /* Event counter */
+  .counter-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .counter-num { font-family: var(--mono); font-size: 32px; font-weight: 700; color: var(--text); line-height: 1; }
+  .counter-num.warn { color: var(--warn); }
+  .counter-num.danger { color: var(--danger); }
+  .counter-meta { flex: 1; }
+  .counter-label { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .counter-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+  /* Dots timeline */
+  .dots { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 0; min-height: 28px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); opacity: 0.9; }
+  .dot.old { opacity: 0.3; }
+
+  /* Notification preview */
+  .notif { padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; display: none; }
+  .notif.low    { border-color: #6366f1; background: #1e1b4b; color: #a5b4fc; }
+  .notif.medium { border-color: #f59e0b; background: #451a03; color: #fcd34d; }
+  .notif.high   { border-color: #ef4444; background: #450a0a; color: #fca5a5; }
+  .notif-title { font-weight: 700; margin-bottom: 3px; font-family: var(--mono); font-size: 11px; }
+
+  /* Timer ring */
+  .timer-wrap { display: flex; align-items: center; gap: 10px; }
+  .timer-ring { width: 40px; height: 40px; flex-shrink: 0; }
+  .timer-ring circle { fill: none; stroke-width: 3; }
+  .ring-bg { stroke: var(--border); }
+  .ring-fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100; transition: stroke-dashoffset 0.5s; transform: rotate(-90deg); transform-origin: 50% 50%; }
+  .timer-label { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .timer-val { font-family: var(--mono); font-size: 13px; color: var(--text); font-weight: 600; }
+
+  /* RIGHT */
+  .right { display: flex; flex-direction: column; padding: 16px; gap: 12px; overflow-y: auto; }
+  .chart-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .chart-title { font-family: var(--mono); font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 8px; }
+  canvas { width: 100%; display: block; }
+
+  /* Log */
+  .log { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; flex: 1; overflow-y: auto; display: flex; flex-direction: column-reverse; gap: 3px; min-height: 100px; }
+  .log-line { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .log-line.event { color: var(--warn); }
+  .log-line.notif { color: var(--danger); }
+  .log-line.ok { color: var(--ok); }
+
+  button { padding: 8px 16px; background: var(--accent); color: #fff; border: none; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; display: block; margin: 10px auto 0; }
+  button:hover { opacity: 0.85; }
+
+  /* Sensitivity controls */
+  .control { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; }
+  .control label { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .control input[type=range] { width: 100px; accent-color: var(--accent); }
+  .control span { font-family: var(--mono); font-size: 11px; color: var(--accent); width: 36px; text-align: right; }
+</style>
+</head>
+<body>
+
+<div class="left">
+  <div class="section">
+    <div class="section-label">Camera</div>
+    <video id="video" autoplay muted playsinline></video>
+    <button id="start-btn">Start</button>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Calibration Phase</div>
+    <div class="phase" id="phase-head">
+      <div class="phase-dot" id="dot-head"></div>
+      <span class="phase-text" id="text-head">Head pose — waiting</span>
+    </div>
+    <div class="phase" id="phase-eye">
+      <div class="phase-dot" id="dot-eye"></div>
+      <span class="phase-text" id="text-eye">Eye baseline — waiting</span>
+    </div>
+    <div class="phase">
+      <div class="phase-dot" id="dot-active"></div>
+      <span class="phase-text" id="text-active">Eye tracking — waiting</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Eye Position</div>
+    <div class="eyes">
+      <div class="eye-wrap">
+        <div class="eye"><div class="iris" id="iris-l"></div></div>
+        <div class="eye-lbl">LEFT</div>
+      </div>
+      <div class="eye-wrap">
+        <div class="eye"><div class="iris" id="iris-r"></div></div>
+        <div class="eye-lbl">RIGHT</div>
+      </div>
+    </div>
+    <div class="mag-wrap">
+      <div class="mag-label"><span>MAGNITUDE (calibrated)</span><span id="v-mag">0.00</span></div>
+      <div class="mag-track">
+        <div class="mag-fill" id="bar-mag" style="width:0%"></div>
+        <div class="threshold-line" style="left:40%"></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:2px;font-family:var(--mono);font-size:9px;color:var(--muted)">threshold →</div>
+    </div>
+    <div class="stat">
+      <span class="stat-k">eyeX (calibrated)</span>
+      <span class="stat-v" id="v-ex">—</span>
+    </div>
+    <div class="stat">
+      <span class="stat-k">eyeY (calibrated)</span>
+      <span class="stat-v" id="v-ey">—</span>
+    </div>
+    <div class="stat">
+      <span class="stat-k">head state</span>
+      <span class="stat-v" id="v-state">—</span>
+    </div>
+    <div class="stat">
+      <span class="stat-k">counting events?</span>
+      <span class="stat-v" id="v-counting">no — head not focused</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Event Counter (60s window)</div>
+    <div class="counter-row">
+      <div class="counter-num" id="counter-num">0</div>
+      <div class="counter-meta">
+        <div class="counter-label">eye movement events</div>
+        <div class="counter-sub" id="counter-sub">need 5 to notify</div>
+      </div>
+    </div>
+    <div class="dots" id="event-dots"></div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">60s Window Timer</div>
+    <div class="timer-wrap">
+      <svg class="timer-ring" viewBox="0 0 40 40">
+        <circle class="ring-bg" cx="20" cy="20" r="16"/>
+        <circle class="ring-fill" id="ring-fill" cx="20" cy="20" r="16" stroke-dashoffset="100"/>
+      </svg>
+      <div>
+        <div class="timer-val" id="timer-val">60s</div>
+        <div class="timer-label">until next window</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Sensitivity</div>
+    <div class="control">
+      <label>magnitude threshold</label>
+      <input type="range" id="sl-mag" min="0.1" max="0.8" step="0.05" value="0.4">
+      <span id="sl-mag-val">0.40</span>
+    </div>
+    <div class="control">
+      <label>event threshold</label>
+      <input type="range" id="sl-evt" min="2" max="15" step="1" value="5">
+      <span id="sl-evt-val">5</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Last Notification</div>
+    <div class="notif" id="notif-preview">
+      <div class="notif-title" id="notif-title"></div>
+      <div id="notif-msg"></div>
+    </div>
+    <div style="font-family:var(--mono);font-size:10px;color:var(--muted);padding-top:8px" id="notif-empty">No notification yet</div>
+  </div>
+</div>
+
+<div class="right">
+  <div class="chart-box">
+    <div class="chart-title">Eye magnitude over time — red line = threshold</div>
+    <canvas id="chart-mag" height="120"></canvas>
+  </div>
+  <div class="chart-box">
+    <div class="chart-title">Eye X/Y calibrated (green=X, amber=Y) + head state (purple)</div>
+    <canvas id="chart-eye" height="120"></canvas>
+  </div>
+  <div class="chart-box">
+    <div class="chart-title">Event count in rolling 60s window</div>
+    <canvas id="chart-events" height="80"></canvas>
+  </div>
+  <div class="log" id="log"></div>
+</div>
+
+<script>
+// ── Config (live-tunable) ────────────────────────────────────
+let MAG_THRESHOLD = 0.4
+let EVT_THRESHOLD = 5
+const WINDOW_MS = 60000
+
+document.getElementById('sl-mag').addEventListener('input', e => {
+  MAG_THRESHOLD = parseFloat(e.target.value)
+  document.getElementById('sl-mag-val').textContent = MAG_THRESHOLD.toFixed(2)
+  // Update threshold line
+  document.getElementById('bar-mag').parentElement.querySelector('.threshold-line').style.left = (MAG_THRESHOLD / 1.0 * 100) + '%'
+})
+document.getElementById('sl-evt').addEventListener('input', e => {
+  EVT_THRESHOLD = parseInt(e.target.value)
+  document.getElementById('sl-evt-val').textContent = EVT_THRESHOLD
+  document.getElementById('counter-sub').textContent = `need ${EVT_THRESHOLD} to notify`
+})
+
+// ── State ────────────────────────────────────────────────────
+let eyeEvents = []         // timestamps
+let windowStart = Date.now()
+let lastNotifTime = 0
+let calibPhase = 'waiting' // waiting | head | eye | active
+let lastMsg = null
+
+// ── Chart setup ──────────────────────────────────────────────
+const HIST = 150
+const series = {}
+function push(key, val, color, dashed) {
+  if (!series[key]) series[key] = { data: [], color, dashed: dashed || false }
+  series[key].data.push(val)
+  if (series[key].data.length > HIST) series[key].data.shift()
+}
+
+function drawChart(canvasId, keys, yMin, yMax, hlines) {
+  const canvas = document.getElementById(canvasId)
+  const W = canvas.offsetWidth, H = canvas.offsetHeight
+  canvas.width = W * devicePixelRatio
+  canvas.height = H * devicePixelRatio
+  const ctx = canvas.getContext('2d')
+  ctx.scale(devicePixelRatio, devicePixelRatio)
+  ctx.fillStyle = '#12121a'
+  ctx.fillRect(0, 0, W, H)
+
+  const toX = (i, len) => (i / (len - 1)) * W
+  const toY = v => H - ((Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin)) * H
+
+  ;(hlines || []).forEach(h => {
+    ctx.beginPath()
+    ctx.setLineDash([3, 3])
+    ctx.strokeStyle = h.color
+    ctx.lineWidth = 1
+    ctx.moveTo(0, toY(h.y)); ctx.lineTo(W, toY(h.y))
+    ctx.stroke()
+    ctx.setLineDash([])
+  })
+
+  keys.forEach(k => {
+    const s = series[k]
+    if (!s || s.data.length < 2) return
+    ctx.beginPath()
+    ctx.strokeStyle = s.color
+    ctx.lineWidth = 1.5
+    if (s.dashed) ctx.setLineDash([3, 3])
+    s.data.forEach((v, i) => {
+      i === 0 ? ctx.moveTo(toX(i, s.data.length), toY(v))
+               : ctx.lineTo(toX(i, s.data.length), toY(v))
+    })
+    ctx.stroke()
+    ctx.setLineDash([])
+  })
+}
+
+// ── Log ──────────────────────────────────────────────────────
+function log(msg, cls) {
+  const el = document.getElementById('log')
+  const d = document.createElement('div')
+  d.className = 'log-line' + (cls ? ' ' + cls : '')
+  d.textContent = `[${new Date().toLocaleTimeString('en',{hour12:false})}] ${msg}`
+  el.prepend(d)
+  if (el.children.length > 80) el.lastChild.remove()
+}
+
+// ── Phase UI ─────────────────────────────────────────────────
+function setPhase(phase) {
+  calibPhase = phase
+  const phases = ['head', 'eye', 'active']
+  phases.forEach(p => {
+    const dot = document.getElementById(`dot-${p}`)
+    const text = document.getElementById(`text-${p}`)
+    if (phase === p) {
+      dot.className = 'phase-dot active'
+      text.className = 'phase-text active'
+    } else if (phases.indexOf(p) < phases.indexOf(phase)) {
+      dot.className = 'phase-dot done'
+      text.className = 'phase-text active'
+    } else {
+      dot.className = 'phase-dot'
+      text.className = 'phase-text'
+    }
+  })
+  if (phase === 'head') document.getElementById('text-head').textContent = 'Head pose — calibrating...'
+  if (phase === 'eye')  document.getElementById('text-eye').textContent  = 'Eye baseline — collecting...'
+  if (phase === 'active') {
+    document.getElementById('text-head').textContent   = 'Head pose — ready'
+    document.getElementById('text-eye').textContent    = 'Eye baseline — locked'
+    document.getElementById('text-active').textContent = 'Eye tracking — ACTIVE'
+    log('Eye tracking active — move your eyes to test', 'ok')
+  }
+}
+
+// ── Eye viz ──────────────────────────────────────────────────
+function setIris(id, x, y, triggered) {
+  const el = document.getElementById(id)
+  const px = 15 + ((x + 1) / 2) * 70
+  const py = 20 + ((y + 1) / 2) * 60
+  el.style.left = px + '%'
+  el.style.top  = py + '%'
+  el.className = 'iris' + (triggered ? ' triggered' : '')
+}
+
+// ── Counter + dots ───────────────────────────────────────────
+function updateCounter(count) {
+  const el = document.getElementById('counter-num')
+  el.textContent = count
+  el.className = 'counter-num' + (count >= EVT_THRESHOLD ? ' danger' : count >= EVT_THRESHOLD * 0.6 ? ' warn' : '')
+
+  const dotsEl = document.getElementById('event-dots')
+  dotsEl.innerHTML = ''
+  const now = Date.now()
+  eyeEvents.forEach(t => {
+    const d = document.createElement('div')
+    const age = now - t
+    d.className = 'dot' + (age > 30000 ? ' old' : '')
+    dotsEl.appendChild(d)
+  })
+}
+
+// ── 60s timer ────────────────────────────────────────────────
+function updateTimer() {
+  const elapsed = (Date.now() - windowStart) % WINDOW_MS
+  const remaining = Math.ceil((WINDOW_MS - elapsed) / 1000)
+  const pct = elapsed / WINDOW_MS
+  document.getElementById('timer-val').textContent = remaining + 's'
+  const offset = 100 - (pct * 100)
+  document.getElementById('ring-fill').style.strokeDashoffset = offset
+}
+
+// ── Check events locally (mirrors worker logic but real-time) ─
+function checkEvents(calibratedEyeGaze, state) {
+  if (!calibratedEyeGaze) return
+  const now = Date.now()
+
+  // Only count when head is focused/glancing
+  const counting = state === 'focused' || state === 'glancing'
+  document.getElementById('v-counting').textContent = counting ? 'YES — tracking eyes' : 'no — head not focused'
+  document.getElementById('v-counting').className = 'stat-v' + (counting ? ' ok' : '')
+
+  const mag = Math.sqrt(calibratedEyeGaze.x ** 2 + calibratedEyeGaze.y ** 2)
+  const triggered = counting && mag > MAG_THRESHOLD
+
+  if (triggered) {
+    eyeEvents.push(now)
+    push('events', eyeEvents.length, '#ef4444')
+  } else {
+    push('events', eyeEvents.length, '#ef4444')
+  }
+
+  // Prune to 60s rolling window
+  eyeEvents = eyeEvents.filter(t => t > now - WINDOW_MS)
+
+  // Check 60s window boundary
+  if (now - windowStart >= WINDOW_MS) {
+    const count = eyeEvents.length
+    if (count >= EVT_THRESHOLD) {
+      const severity = count >= 10 ? 'high' : count >= 8 ? 'medium' : 'low'
+      const message = count >= 10
+        ? `Candidate's eyes were highly active while appearing focused`
+        : count >= 8
+        ? `Candidate showed excessive eye movement — possible screen scanning`
+        : `Candidate showed frequent eye movement while focused`
+      showNotification(count, severity, message)
+    } else {
+      log(`Window ended — ${count} events, below threshold (${EVT_THRESHOLD})`)
+    }
+    windowStart = now
+    eyeEvents = []
+  }
+
+  // Magnitude bar
+  const magPct = Math.min(100, (mag / 1.0) * 100)
+  document.getElementById('bar-mag').style.width = magPct + '%'
+  document.getElementById('bar-mag').style.background = triggered ? 'var(--danger)' : mag > MAG_THRESHOLD * 0.7 ? 'var(--warn)' : 'var(--accent)'
+  document.getElementById('v-mag').textContent = mag.toFixed(3)
+  document.getElementById('v-mag').style.color = triggered ? 'var(--danger)' : 'var(--accent)'
+
+  setIris('iris-l', calibratedEyeGaze.x, calibratedEyeGaze.y, triggered)
+  setIris('iris-r', calibratedEyeGaze.x, calibratedEyeGaze.y, triggered)
+
+  if (triggered) log(`Eye event! magnitude: ${mag.toFixed(3)} (threshold: ${MAG_THRESHOLD})`, 'event')
+
+  push('mag', mag, '#6366f1')
+  updateCounter(eyeEvents.length)
+}
+
+function showNotification(count, severity, message) {
+  const el = document.getElementById('notif-preview')
+  el.className = `notif ${severity}`
+  el.style.display = 'block'
+  document.getElementById('notif-title').textContent = `👁 ${count} eye movements detected`
+  document.getElementById('notif-msg').textContent = message
+  document.getElementById('notif-empty').style.display = 'none'
+  log(`NOTIFICATION [${severity.toUpperCase()}]: ${count} events — ${message}`, 'notif')
+}
+
+// ── Render ───────────────────────────────────────────────────
+function render() {
+  drawChart('chart-mag', ['mag'], 0, 1, [
+    { y: MAG_THRESHOLD, color: '#ef4444' }
+  ])
+  drawChart('chart-eye', ['eyeX', 'eyeY', 'headState'], -1, 1, [
+    { y: 0, color: '#1e1e2e' }
+  ])
+  drawChart('chart-events', ['events'], 0, 15, [
+    { y: EVT_THRESHOLD, color: '#ef4444' }
+  ])
+  updateTimer()
+  requestAnimationFrame(render)
+}
+requestAnimationFrame(render)
+
+// ── Worker ───────────────────────────────────────────────────
+let worker = null
+let lastFrameTime = 0
+
+document.getElementById('start-btn').addEventListener('click', async () => {
+  document.getElementById('start-btn').remove()
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+  const video = document.getElementById('video')
+  video.srcObject = stream
+  await video.play()
+
+  worker = new Worker('./gaze-worker.js')
+  setPhase('head')
+  log('Loading MediaPipe...')
+
+  worker.onmessage = e => {
+    const msg = e.data
+    if (msg.type === 'error') { log('Worker error: ' + msg.message, 'notif'); return }
+    if (msg.type === 'ready') { log('MediaPipe ready', 'ok'); return }
+    if (msg.type !== 'gaze') return
+
+    lastMsg = msg
+
+    // Phase detection
+    if (msg.state === 'calibrating') {
+      setPhase('head')
+      document.getElementById('text-head').textContent = `Head pose — ${msg.calibrationProgress || 0}%`
+      return
+    }
+    if (!msg.baselineReady) return
+
+    // Detect silent eye calibration phase vs active
+    if (calibPhase === 'head') {
+      setPhase('eye')
+      log('Head calibration done — collecting eye baseline silently...')
+    }
+
+    // Once eyeX/eyeY are stable and non-null, eye baseline is ready
+    if (calibPhase === 'eye' && msg.eyeX !== null && msg.eyeX !== undefined) {
+      // Eye baseline locks after ~20 frames of stable data in worker
+      // We detect it here by checking if deviation is being computed
+      if (msg.deviation !== undefined && msg.deviation !== null) {
+        setPhase('active')
+      }
+    }
+
+    // State display
+    const stateColor = msg.state === 'away' ? 'danger' : msg.state === 'glancing' ? 'warn' : 'ok'
+    document.getElementById('v-state').textContent = msg.state
+    document.getElementById('v-state').className = `stat-v ${stateColor}`
+
+    // Eye values
+    const ex = msg.eyeX ?? 0
+    const ey = msg.eyeY ?? 0
+    document.getElementById('v-ex').textContent = ex !== null ? ex.toFixed(3) : '—'
+    document.getElementById('v-ey').textContent = ey !== null ? ey.toFixed(3) : '—'
+
+    // Only do eye check if we have calibrated values
+    if (msg.eyeX !== null && msg.eyeX !== undefined && calibPhase === 'active') {
+      checkEvents({ x: ex, y: ey }, msg.state)
+    }
+
+    // Charts
+    push('eyeX', ex, '#22c55e')
+    push('eyeY', ey, '#f59e0b')
+    const stateVal = msg.state === 'away' ? 0.8 : msg.state === 'glancing' ? 0.4 : msg.state === 'absent' ? 1 : 0
+    push('headState', stateVal, '#7c3aed', true)
+  }
+
+  worker.onerror = e => log('Worker crash: ' + e.message, 'notif')
+
+  // Send frames at 10fps
+  function sendFrames(ts) {
+    requestAnimationFrame(sendFrames)
+    if (ts - lastFrameTime < 100) return
+    lastFrameTime = ts
+    if (video.readyState < 2) return
+    createImageBitmap(video).then(bmp => {
+      worker.postMessage({ type: 'frame', frame: bmp, timestamp: ts }, [bmp])
+    })
+  }
+  requestAnimationFrame(sendFrames)
+})
+
+log('Click Start to begin')
+</script>
+</body>
+</html>

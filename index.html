@@ -1507,10 +1507,7 @@
           <div class="signal-bar-fill belief-bar-fill" id="bar-phone"></div>
         </div>
       </div>
-    </div>
-
-    
-<div class="signal-card" id="sigcard-device">
+      <div class="signal-card" id="sigcard-device">
   <div class="signal-card-top">
     <div class="signal-icon"><i class="ti ti-device-laptop" aria-hidden="true"></i></div>
     <span class="signal-name">Device visible</span>
@@ -1520,6 +1517,10 @@
     <div class="signal-bar-fill belief-bar-fill" id="bar-device"></div>
   </div>
 </div>
+    </div>
+
+    
+
 
     <div class="gaze-section">
       <div class="gaze-card">
@@ -1535,23 +1536,6 @@
       </div>
     </div>
 
-    <div class="pills-section">
-      <div class="status-pill" id="pill-person">
-        <span class="pill-dot"></span>
-        <i class="ti ti-user" style="font-size:11px" aria-hidden="true"></i>
-        Person
-      </div>
-      <div class="status-pill" id="pill-multi">
-        <span class="pill-dot"></span>
-        <i class="ti ti-users" style="font-size:11px" aria-hidden="true"></i>
-        Multi-person
-      </div>
-      <div class="status-pill" id="pill-phone">
-        <span class="pill-dot"></span>
-        <i class="ti ti-device-mobile" style="font-size:11px" aria-hidden="true"></i>
-        Phone
-      </div>
-    </div>
 
     <div style="padding: 0 8px 8px;">
   <button id="recal-btn" onclick="recalibrateGaze()" style="width:100%;padding:6px;background:transparent;color:var(--text-muted);border:1px solid var(--border);border-radius:var(--radius-md);font-size:11px;font-family:var(--font-mono);cursor:pointer;letter-spacing:0.05em;transition:border-color 0.15s,color 0.15s;" onmouseover="this.style.borderColor='var(--text-sub)';this.style.color='var(--text-main)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-muted)'">
@@ -1563,6 +1547,12 @@
       <span class="calib-title">Calibrating Gaze</span>
       <span class="calib-desc" id="calib-desc">Look straight at the camera...</span>
     </div>
+
+      <div style="padding:0 8px 8px;">
+  <button id="eye-toggle-btn" onclick="toggleEyeTracking()" style="width:100%;padding:6px;background:transparent;color:var(--text-muted);border:1px solid var(--border);border-radius:var(--radius-md);font-size:11px;font-family:var(--font-mono);cursor:pointer;letter-spacing:0.05em;transition:border-color 0.15s,color 0.15s;">
+    👁 eye tracking: ON
+  </button>
+</div>
 
     <div class="fps-section">
       <div class="fps-row">
@@ -1645,6 +1635,24 @@
 
 <!-- ─── THEME + EXPAND + RISK SCORE + SESSION TIMER ─── -->
 <script>
+
+  let eyeTrackingEnabled = true
+function toggleEyeTracking() {
+  eyeTrackingEnabled = !eyeTrackingEnabled
+  const btn = document.getElementById('eye-toggle-btn')
+  btn.textContent = `👁 eye tracking: ${eyeTrackingEnabled ? 'ON' : 'OFF'}`
+  btn.style.color = eyeTrackingEnabled ? 'var(--text-muted)' : 'var(--risk-high)'
+  btn.style.borderColor = eyeTrackingEnabled ? 'var(--border)' : 'var(--risk-high)'
+  if (typeof setEyeTracking === 'function') setEyeTracking(eyeTrackingEnabled)
+}
+window.toggleEyeTracking = toggleEyeTracking
+function recalibrateGaze() {
+  const gw = document.getElementById('recal-btn')._gazeWorker
+  if (!gw) return
+  gw.postMessage({ type: 'recalibrate' })
+  window.showCalibrationNotice(true, 'Look straight at the camera...')
+}
+window.recalibrateGaze = recalibrateGaze
   // Theme toggle
   const themeBtn  = document.getElementById('theme-btn');
   const themeIcon = document.getElementById('theme-icon');
@@ -1744,7 +1752,15 @@
     return colors.low;
   }
 
-
+let _eyeTrackingOn = true
+function toggleEyeTracking() {
+  _eyeTrackingOn = !_eyeTrackingOn
+  setEyeTracking(_eyeTrackingOn)
+  const btn = document.getElementById('eye-toggle-btn')
+  btn.textContent = `👁 eye tracking: ${_eyeTrackingOn ? 'ON' : 'OFF'}`
+  btn.style.color = _eyeTrackingOn ? 'var(--text-main)' : 'var(--text-muted)'
+  btn.style.borderColor = _eyeTrackingOn ? 'var(--accent)' : 'var(--border)'
+}
 
 function recalibrateGaze() {
   const worker = document.getElementById('recal-btn')._gazeWorker
@@ -1916,7 +1932,8 @@ function recalibrateGaze() {
 
 <!-- ─── ALL ORIGINAL JS (UNCHANGED) ─── -->
 <script type="module">
-  import { updateSignals, updateGazeSignals } from './risk-engine.js'
+import { updateSignals, updateGazeSignals, setEyeTracking, updateEyeAlerts } from './risk-engine.js'
+  window.setEyeTracking = setEyeTracking
   const worker = new Worker("./worker.js");
   const gazeWorker = new Worker('./gaze-worker.js');
 document.getElementById('recal-btn')._gazeWorker = gazeWorker
@@ -2091,6 +2108,22 @@ function removeFlag(id) {
 window.addFlag = addFlag
 window.removeFlag = removeFlag
 
+function getFlagColors(flagType) {
+  switch(flagType) {
+    case 'CRITICAL':
+      return { bg:'#450a0a', fg:'#fca5a5', bd:'#ef4444' }
+    case 'DEVICE':
+      return { bg:'#431407', fg:'#fdba74', bd:'#f97316' }
+    case 'PRESENCE':
+      return { bg:'#422006', fg:'#fcd34d', bd:'#f59e0b' }
+    case 'BEHAVIORAL':
+      return { bg:'#1e1b4b', fg:'#a5b4fc', bd:'#6366f1' }
+    case 'ANOMALY':
+    default:
+      return { bg:'#1a1a2e', fg:'#94a3b8', bd:'#475569' }
+  }
+}
+
   function createIncidentCard(msg, isOpen) {
     const cfg = SIGNAL_CONFIG[msg.name] || {};
     const card = document.createElement("div");
@@ -2221,15 +2254,21 @@ gazeWorker.onmessage = (e) => {
     console.error('gaze worker error:', msg.message)
     return
   }
+  if (msg.type === 'eyeAlert') {
+  updateEyeAlerts(msg)
+  return
+}
 
   if (msg.type !== 'gaze') return
+  if (!eyeTrackingEnabled) return
 
-  if (msg.state === 'calibrating') {
-    showCalibrationNotice(Math.ceil((100 - msg.calibrationProgress) / 10))
+if (msg.state === 'calibrating') {
+    window.showCalibrationNotice(true, `Look straight at the camera... ${msg.calibrationProgress}%`)
     return
   }
 
   if (!msg.baselineReady) return
+  window.showCalibrationNotice(false)
 
   window._gazeState = msg.state
   window._gazeScore = msg.score
