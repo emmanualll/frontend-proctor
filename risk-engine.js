@@ -8,6 +8,7 @@ let signals = {
 }
 
 let currentRisk = 0
+let displayRisk = 0;
 let samplingInterval = 2000
 let activeIncidentId = null
 let incidentStartTime = null
@@ -440,6 +441,9 @@ export function updateRiskScore(windowScore) {
   }
 
   currentRisk = Math.round(currentRisk)
+  if (typeof window.updateRiskTimeline === 'function') {
+    window.updateRiskTimeline(currentRisk, null);
+}
 
   if (currentRisk >= 30 && !suspicionStartTime) {
     suspicionStartTime = window.realTime()

@@ -316,7 +316,8 @@ async function preprocess(frame) {
             [1, 3, MODEL_SIZE, MODEL_SIZE]
         ),
         meta: { dx, dy, scale, timestamp: frame.timestamp },
-        snapshotBitmap
+        snapshotBitmap,
+        imageData   // ← add this
     };
 }
 
@@ -509,8 +510,40 @@ function getZone(box) {
     
     return zones.join("-")
 }
+function getPhoneScreenState(imageData, box) {
+    // box coords are in MODEL_SIZE (640) space
+    const x1 = Math.max(0, Math.floor(box.x1));
+    const y1 = Math.max(0, Math.floor(box.y1));
+    const x2 = Math.min(MODEL_SIZE - 1, Math.ceil(box.x2));
+    const y2 = Math.min(MODEL_SIZE - 1, Math.ceil(box.y2));
+    const data = imageData.data;
 
-function onDetectionFrame(detections) {
+    let phoneSum = 0, phoneCount = 0;
+    let fullSum  = 0, fullCount  = 0;
+
+    for (let py = 0; py < MODEL_SIZE; py++) {
+        for (let px = 0; px < MODEL_SIZE; px++) {
+            const idx = (py * MODEL_SIZE + px) * 4;
+            // luminance (BT.601 weights)
+            const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114;
+            fullSum += lum; fullCount++;
+            if (px >= x1 && px <= x2 && py >= y1 && py <= y2) {
+                phoneSum += lum; phoneCount++;
+            }
+        }
+    }
+
+    if (phoneCount === 0 || fullCount === 0) return null;
+    const phoneBrightness = phoneSum / phoneCount;
+    const fullBrightness  = fullSum  / fullCount;
+    const ratio = fullBrightness > 0 ? phoneBrightness / fullBrightness : 1;
+
+    if (ratio > 0.88) return 'on';
+    if (ratio > 0.70) return 'unclear';
+    return 'off';
+}
+
+function onDetectionFrame(detections, imageData) {
     const now = performance.now();
     const results = trackers.map(t => ({
         condition: t.name,
@@ -541,8 +574,11 @@ const phoneDet = detections.find(d => d.class === 'cell phone')
     const bestDeviceDet = deviceDets.reduce((best, d) => (!best || d.score > best.score) ? d : best, null)
     const deviceZone = bestDeviceDet ? getZone(bestDeviceDet.box) : null
     const deviceClass = bestDeviceDet?.class || null
-
-    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass }
+    let phoneScreenState = null;
+    if (phoneDet) {
+        phoneScreenState = getPhoneScreenState(imageData, phoneDet.box);
+    }
+    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass, phoneScreenState }
 }
 
 async function startProcessing() {
@@ -610,7 +646,7 @@ async function startProcessing() {
 
             const t0 = performance.now();
 
-            const { tensor, meta, snapshotBitmap } = await preprocess(frame);
+            const { tensor, meta, snapshotBitmap, imageData } = await preprocess(frame);
 
             const t1 = performance.now();
 
@@ -633,7 +669,7 @@ async function startProcessing() {
             
             snapshotBitmap.close();
             // OPTIONAL LOG
-            postMessage(onDetectionFrame(detections));
+            postMessage(onDetectionFrame(detections, imageData));
 
 
         } catch (err) {
