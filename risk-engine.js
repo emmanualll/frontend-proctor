@@ -10,7 +10,16 @@ let signals = {
 let currentRisk = 0
 let displayRisk = 0;
 let samplingInterval = 2000
+let lastRiskUpdateTime = Date.now()
+
+const RISK_ACCUMULATE_RATE = 0.35       // fraction of windowScore pulled in per SCORE_INTERVAL_MS
+const RISK_DECAY_HALF_LIFE_MS = 3000    // risk halves every 3s once signal clears
 let activeIncidentId = null
+let consecutiveHighTicks = 0
+let consecutiveLowTicks = 0
+let lastIncidentCloseTime = 0
+const CONFIRMATION_TICKS = 3
+const INCIDENT_COOLDOWN_MS = 10000
 let incidentStartTime = null
 let suspicionStartTime = null
 let lastSuspiciousTime = null
@@ -78,6 +87,8 @@ export function updateEyeAlerts(msg) {
 
 // ─── Gaze flag state ─────────────────────────────────────────
 let lastGazeMsg = null              // most recent gaze worker message
+let gazeAwayStreakStart = null
+const activeIncidents = {} // category -> { id, severity }
 let activeGazeFlag = false
 let lastGazeFlagId = null
 let lastGazeFlagTime = null
@@ -210,6 +221,70 @@ function updateFacePosition(faceX, faceY) {
   }
 }
 
+function classifyGazeAway(gaze) {
+  const now = Date.now()
+  const isAway = gaze.state === 'away' || gaze.state === 'absent'
+  if (!isAway) { gazeAwayStreakStart = null; return null }
+  if (!gazeAwayStreakStart) gazeAwayStreakStart = now
+
+  const awaySec = (now - gazeAwayStreakStart) / 1000
+  if (awaySec >= 5) return { category: 'GAZE', severity: 'HIGH', confidence: Math.min(1, awaySec / 5), explanation: `Looking away for ${awaySec.toFixed(1)}s` }
+  if (awaySec >= 3) return { category: 'GAZE', severity: 'MEDIUM', confidence: Math.min(1, awaySec / 3), explanation: `Looking away for ${awaySec.toFixed(1)}s` }
+  if (awaySec >= 1) return { category: 'GAZE', severity: 'LOW', confidence: Math.min(1, awaySec / 1), explanation: `Looking away for ${awaySec.toFixed(1)}s` }
+  return null
+}
+
+function triggerIncident(incident) {
+  const prev = activeIncidents[incident.category]
+  if (prev) {
+    if (prev.severity === incident.severity) return
+    resolveIncident(incident.category)
+  }
+
+  const id = Date.now()
+  activeIncidents[incident.category] = { id, severity: incident.severity }
+
+  const list = document.getElementById('incidents-list')
+  const empty = document.getElementById('empty-state')
+  if (empty) empty.remove()
+
+  const msg = {
+    id,
+    category: incident.category,
+    severity: incident.severity,
+    confidence: incident.confidence,
+    explanation: incident.explanation,
+    name: incident.category.toLowerCase(),
+    flagType: incident.category,
+    description: incident.explanation,
+    startTime: suspicionStartTime || window.realTime(),
+    timestamp: performance.now() * 1000,
+    belief: incident.confidence,
+    proof: null
+  }
+
+  const card = window.createIncidentCard(msg, true)
+  list.insertBefore(card, list.firstChild)
+  window.addFlag(msg)
+}
+
+function resolveIncident(category) {
+  const active = activeIncidents[category]
+  if (!active) return
+  const card = document.getElementById(`card-${active.id}`)
+  if (card) {
+    window.closeIncidentCard(card, {
+      id: active.id,
+      startedAt: suspicionStartTime || window.realTime(),
+      timestamp: window.realTime(),
+      belief: currentRisk / 100,
+      proof: null
+    })
+  }
+  window.removeFlag(active.id)
+  delete activeIncidents[category]
+}
+
 function triggerPositionFlag(context) {
   const flagId = Date.now()
   activePositionFlag = true
@@ -338,38 +413,50 @@ if (signals.multipleFacesCount > 2 && deviceRatio > 0.3) {
 }
 
 export function checkForFlag() {
-  console.log('checkForFlag called, risk:', currentRisk, 'activeIncidentId:', activeIncidentId)
+  const now = Date.now()
+
   if (currentRisk > 60) {
-    if (!activeIncidentId) {
-      activeIncidentId = Date.now()
-      const context = generateFlagContext()
-      incidentStartTime = performance.now() * 1000
+    consecutiveHighTicks++
+    consecutiveLowTicks = 0
+  } else if (currentRisk < 30) {
+    consecutiveLowTicks++
+    consecutiveHighTicks = 0
+  } else {
+    consecutiveHighTicks = 0
+    consecutiveLowTicks = 0
+  }
 
-      const list = document.getElementById("incidents-list")
-      const empty = document.getElementById("empty-state")
-      if (empty) empty.remove()
+  const cooldownPassed = now - lastIncidentCloseTime > INCIDENT_COOLDOWN_MS
 
-      const msg = {
-        id: activeIncidentId,
-        name: getIncidentName(),
-        flagType: context.type,
-        emoji: context.emoji,
-        description: context.description,
-        correlated: context.correlated,
-        timestamp: incidentStartTime,
-        startTime: suspicionStartTime || window.realTime(),
-        belief: currentRisk / 100,
-        proof: null,
-        severity: context.severity
-      }
+  if (consecutiveHighTicks >= CONFIRMATION_TICKS && cooldownPassed && !activeIncidentId) {
+    activeIncidentId = Date.now()
+    const context = generateFlagContext()
+    incidentStartTime = performance.now() * 1000
 
-      const card = window.createIncidentCard(msg, true)
-      list.insertBefore(card, list.firstChild)
-      window.addFlag(msg)
-      document.getElementById("incident-count").textContent = ++window._incidentCount || 1
-      document.getElementById("incident-count").style.display = "inline"
+    const list = document.getElementById("incidents-list")
+    const empty = document.getElementById("empty-state")
+    if (empty) empty.remove()
+
+    const msg = {
+      id: activeIncidentId,
+      name: getIncidentName(),
+      flagType: context.type,
+      emoji: context.emoji,
+      description: context.description,
+      correlated: context.correlated,
+      timestamp: incidentStartTime,
+      startTime: suspicionStartTime || window.realTime(),
+      belief: currentRisk / 100,
+      proof: null,
+      severity: context.severity
     }
-  } else if (currentRisk < 30 && activeIncidentId && !activeBehavioralFlag) {
+
+    const card = window.createIncidentCard(msg, true)
+    list.insertBefore(card, list.firstChild)
+    window.addFlag(msg)
+    document.getElementById("incident-count").textContent = ++window._incidentCount || 1
+    document.getElementById("incident-count").style.display = "inline"
+  } else if (consecutiveLowTicks >= CONFIRMATION_TICKS && activeIncidentId && !activeBehavioralFlag) {
     const card = document.getElementById(`card-${activeIncidentId}`)
     if (card) {
       window.closeIncidentCard(card, {
@@ -382,10 +469,11 @@ export function checkForFlag() {
       window.removeFlag(activeIncidentId)
     }
     activeIncidentId = null
+    lastIncidentCloseTime = now
   }
 }
 
-export function updateSignals(results, phoneRawConf = 0, phoneZone = null, personZones = [], rawPersonCount = 0, deviceRawConf = 0, deviceZone = null, deviceClass = null) {
+export function updateSignals(results, phoneRawConf = 0, phoneZone = null, personZones = [], rawPersonCount = 0, deviceRawConf = 0, deviceZone = null, deviceClass = null, phoneIncident = null, deviceIncident = null) {
   signals.framesAnalyzed++
   const total = signals.framesAnalyzed || 1
 
@@ -415,6 +503,11 @@ const phoneActive = phoneRawConf > 0.35
 
   if (signals.multipleFacesCount > 0) conditionDurations.multiPerson += (samplingInterval / 1000)
   else conditionDurations.multiPerson = 0
+if (phoneIncident) triggerIncident(phoneIncident)
+  else resolveIncident('PHONE')
+
+  if (deviceIncident) triggerIncident(deviceIncident)
+  else resolveIncident('DEVICE')
 
   const isSuspicious = signals.faceAbsentCount > 0 ||
     signals.phoneDetectedCount > 0 ||
@@ -431,19 +524,32 @@ const phoneActive = phoneRawConf > 0.35
   //console.log("signals:", JSON.stringify(signals), "risk:", currentRisk)
 }
 
+function accumulateRisk(windowScore, dt) {
+  const pull = RISK_ACCUMULATE_RATE * (dt / SCORE_INTERVAL_MS)
+  currentRisk = Math.min(100, Math.max(windowScore, currentRisk + windowScore * pull))
+}
+
+function decayRisk(dt) {
+  const decayPerMs = Math.pow(0.5, 1 / RISK_DECAY_HALF_LIFE_MS)
+  currentRisk = currentRisk * Math.pow(decayPerMs, dt)
+  if (currentRisk < 10) suspicionStartTime = null
+}
+
 export function updateRiskScore(windowScore) {
-    //console.log('updateRiskScore called, windowScore:', windowScore, 'currentRisk:', currentRisk)
+  const now = Date.now()
+  const dt = now - lastRiskUpdateTime
+  lastRiskUpdateTime = now
+
   if (windowScore > 0) {
-    currentRisk = Math.min(100, Math.max(windowScore, currentRisk + windowScore * 0.35))
+    accumulateRisk(windowScore, dt)
   } else {
-    currentRisk = currentRisk * 0.72
-    if (currentRisk < 10) suspicionStartTime = null
+    decayRisk(dt)
   }
 
   currentRisk = Math.round(currentRisk)
   if (typeof window.updateRiskTimeline === 'function') {
     window.updateRiskTimeline(currentRisk, null);
-}
+  }
 
   if (currentRisk >= 30 && !suspicionStartTime) {
     suspicionStartTime = window.realTime()
@@ -527,7 +633,9 @@ export function updateGazeSignals(gaze) {
 
   lastGazeMsg = gaze;
   updateFacePosition(gaze.faceX, gaze.faceY);
-  checkForGazeFlag(gaze);
+  const gazeIncident = classifyGazeAway(gaze)
+  if (gazeIncident) triggerIncident(gazeIncident)
+  else resolveIncident('GAZE')
 }
 
 function checkForGazeFlag(gaze) {

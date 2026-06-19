@@ -437,6 +437,58 @@ const extraPersonSignal = (dets, smoothed) => {
   return 0.0;
 };
 
+function touchesFrameEdge(box, margin = 10) {
+  return box.x1 < margin || box.y1 < margin ||
+         box.x2 > MODEL_SIZE - margin || box.y2 > MODEL_SIZE - margin
+}
+
+const classifyPhone = (dets, imageData) => {
+  const phoneDets = dets.filter(d => {
+    if (d.class !== 'cell phone') return false
+    const bw = d.box.x2 - d.box.x1
+    const bh = d.box.y2 - d.box.y1
+    if (touchesFrameEdge(d.box)) return true
+    const ratio = bw / bh
+    return (ratio > 0.20 && ratio < 0.75) || (ratio > 1.5 && ratio < 2.2)
+  })
+  if (phoneDets.length === 0) return null
+
+  const best = phoneDets.reduce((a, b) => (b.score > a.score ? b : a))
+
+  if (touchesFrameEdge(best.box) && best.score < CONFIG.HIGH_THRESHOLD) {
+    return { category: 'PHONE', severity: 'LOW', confidence: best.score,
+      explanation: 'Phone partially visible at frame edge' }
+  }
+
+  const screen = getScreenBrightnessState(imageData, best.box)
+  if (screen === 'on') {
+    return { category: 'PHONE', severity: 'HIGH', confidence: best.score,
+      explanation: 'Phone visible with bright (active) screen' }
+  }
+  return { category: 'PHONE', severity: 'MEDIUM', confidence: best.score,
+    explanation: 'Phone visible with dark/inactive screen' }
+}
+
+const classifyDevice = (dets, imageData) => {
+  const deviceDets = dets.filter(d => d.class === 'laptop' || d.class === 'tv')
+  if (deviceDets.length === 0) return null
+
+  const best = deviceDets.reduce((a, b) => (b.score > a.score ? b : a))
+
+  if (touchesFrameEdge(best.box)) {
+    return { category: 'DEVICE', severity: 'LOW', confidence: best.score,
+      explanation: `${best.class} visible only at frame edge` }
+  }
+
+  const screen = getScreenBrightnessState(imageData, best.box)
+  if (screen === 'off' || screen === 'unclear') {
+    return { category: 'DEVICE', severity: 'HIGH', confidence: best.score,
+      explanation: `${best.class} visible with screen off` }
+  }
+  return { category: 'DEVICE', severity: 'MEDIUM', confidence: best.score,
+    explanation: `${best.class} visible with screen on` }
+}
+
 const phoneSignal = (dets, smoothed) => {
     console.log("all detections:", dets.map(d => d.class + " " + d.score.toFixed(2)))
 
@@ -510,33 +562,31 @@ function getZone(box) {
     
     return zones.join("-")
 }
-function getPhoneScreenState(imageData, box) {
-    // box coords are in MODEL_SIZE (640) space
+function getScreenBrightnessState(imageData, box) {
     const x1 = Math.max(0, Math.floor(box.x1));
     const y1 = Math.max(0, Math.floor(box.y1));
     const x2 = Math.min(MODEL_SIZE - 1, Math.ceil(box.x2));
     const y2 = Math.min(MODEL_SIZE - 1, Math.ceil(box.y2));
     const data = imageData.data;
 
-    let phoneSum = 0, phoneCount = 0;
+    let boxSum = 0, boxCount = 0;
     let fullSum  = 0, fullCount  = 0;
 
     for (let py = 0; py < MODEL_SIZE; py++) {
         for (let px = 0; px < MODEL_SIZE; px++) {
             const idx = (py * MODEL_SIZE + px) * 4;
-            // luminance (BT.601 weights)
             const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114;
             fullSum += lum; fullCount++;
             if (px >= x1 && px <= x2 && py >= y1 && py <= y2) {
-                phoneSum += lum; phoneCount++;
+                boxSum += lum; boxCount++;
             }
         }
     }
 
-    if (phoneCount === 0 || fullCount === 0) return null;
-    const phoneBrightness = phoneSum / phoneCount;
-    const fullBrightness  = fullSum  / fullCount;
-    const ratio = fullBrightness > 0 ? phoneBrightness / fullBrightness : 1;
+    if (boxCount === 0 || fullCount === 0) return null;
+    const boxBrightness  = boxSum / boxCount;
+    const fullBrightness = fullSum / fullCount;
+    const ratio = fullBrightness > 0 ? boxBrightness / fullBrightness : 1;
 
     if (ratio > 0.88) return 'on';
     if (ratio > 0.70) return 'unclear';
@@ -578,7 +628,9 @@ const phoneDet = detections.find(d => d.class === 'cell phone')
     if (phoneDet) {
         phoneScreenState = getPhoneScreenState(imageData, phoneDet.box);
     }
-    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass, phoneScreenState }
+    const phoneIncident = classifyPhone(detections, imageData)
+    const deviceIncident = classifyDevice(detections, imageData)
+    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass, phoneScreenState, phoneIncident, deviceIncident }
 }
 
 async function startProcessing() {

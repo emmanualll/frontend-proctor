@@ -2220,32 +2220,25 @@ function recalibrateGaze() {
     _tlTip.style.display = 'none';
   });
 
-  // Exposed function called by risk-engine.js
- window.updateRiskTimeline = function(score, flagEvent) {
-    console.log("Timeline received:", score)
-    
-    displayRisk = displayRisk * 0.9 + score * 0.1;
+const RISK_GRAPH_EMA_ALPHA = 0.1 // 0–1, lower = smoother/slower
 
-    console.log(
-    "raw:", score,
-    "display:", displayRisk
-);
+window.updateRiskTimeline = function(score, flagEvent) {
+  displayRisk = displayRisk + (score - displayRisk) * RISK_GRAPH_EMA_ALPHA;
 
-    _riskBuffer.push({
-        score: Math.round(displayRisk),
-        flagEvent: flagEvent || null
+  _riskBuffer.push({
+    score: Math.round(displayRisk),
+    flagEvent: flagEvent || null
+  })
+
+  if (_riskBuffer.length > TIMELINE_CAPACITY)
+    _riskBuffer.shift()
+
+  if (!_timelineRAF) {
+    _timelineRAF = requestAnimationFrame(() => {
+      drawRiskTimeline()
+      _timelineRAF = null
     })
-    console.log("buffer size:", _riskBuffer.length)
-
-    if (_riskBuffer.length > TIMELINE_CAPACITY)
-        _riskBuffer.shift()
-
-    if (!_timelineRAF) {
-        _timelineRAF = requestAnimationFrame(() => {
-            drawRiskTimeline()
-            _timelineRAF = null
-        })
-    }
+  }
 }
 
   // Initial render + resize
@@ -2482,17 +2475,18 @@ function removeFlag(id) {
 window.addFlag = addFlag
 window.removeFlag = removeFlag
 
-function getFlagColors(flagType) {
-  switch(flagType) {
+function getFlagColors(severityOrType) {
+  switch(severityOrType) {
+    case 'HIGH':
     case 'CRITICAL':
       return { bg:'#450a0a', fg:'#fca5a5', bd:'#ef4444' }
+    case 'MEDIUM':
     case 'DEVICE':
-      return { bg:'#431407', fg:'#fdba74', bd:'#f97316' }
     case 'PRESENCE':
       return { bg:'#422006', fg:'#fcd34d', bd:'#f59e0b' }
+    case 'LOW':
     case 'BEHAVIORAL':
       return { bg:'#1e1b4b', fg:'#a5b4fc', bd:'#6366f1' }
-    case 'ANOMALY':
     default:
       return { bg:'#1a1a2e', fg:'#94a3b8', bd:'#475569' }
   }
@@ -2667,7 +2661,7 @@ worker.onmessage = (e) => {
   proofCtx.drawImage(video, 0, 0, proofCanvas.width, proofCanvas.height);
 const proofBitmap = proofCanvas.transferToImageBitmap();
   if (msg.type === "update") {
-    updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount, msg.deviceRawConf, msg.deviceZone, msg.deviceClass)
+    updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount, msg.deviceRawConf, msg.deviceZone, msg.deviceClass, msg.phoneIncident, msg.deviceIncident)
     window.updatePhoneScreenState(msg.phoneScreenState === 'on' ? 'on' : msg.phoneScreenState === 'off' ? 'off' : null);
     window._lastPersonBox = msg.personBox;
 
