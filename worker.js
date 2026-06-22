@@ -445,6 +445,7 @@ function touchesFrameEdge(box, margin = 10) {
 const classifyPhone = (dets, imageData) => {
   const phoneDets = dets.filter(d => {
     if (d.class !== 'cell phone') return false
+    if (d.score >= CONFIG.HIGH_THRESHOLD) return true
     const bw = d.box.x2 - d.box.x1
     const bh = d.box.y2 - d.box.y1
     if (touchesFrameEdge(d.box)) return true
@@ -460,13 +461,17 @@ const classifyPhone = (dets, imageData) => {
       explanation: 'Phone partially visible at frame edge' }
   }
 
-  const screen = getScreenBrightnessState(imageData, best.box)
+const screen = getScreenBrightnessState(imageData, best.box)
   if (screen === 'on') {
     return { category: 'PHONE', severity: 'HIGH', confidence: best.score,
-      explanation: 'Phone visible with bright (active) screen' }
+      explanation: 'Phone visible with active screen' }
   }
-  return { category: 'PHONE', severity: 'MEDIUM', confidence: best.score,
-    explanation: 'Phone visible with dark/inactive screen' }
+  if (screen === 'unclear') {
+    return { category: 'PHONE', severity: 'MEDIUM', confidence: best.score,
+      explanation: 'Phone visible — screen state unclear' }
+  }
+  return { category: 'PHONE', severity: 'LOW', confidence: best.score,
+    explanation: 'Phone visible with screen off' }
 }
 
 const classifyDevice = (dets, imageData) => {
@@ -480,25 +485,32 @@ const classifyDevice = (dets, imageData) => {
       explanation: `${best.class} visible only at frame edge` }
   }
 
-  const screen = getScreenBrightnessState(imageData, best.box)
-  if (screen === 'off' || screen === 'unclear') {
+const screen = getScreenBrightnessState(imageData, best.box)
+  if (screen === 'on') {
     return { category: 'DEVICE', severity: 'HIGH', confidence: best.score,
-      explanation: `${best.class} visible with screen off` }
+      explanation: `${best.class} visible with active screen` }
   }
-  return { category: 'DEVICE', severity: 'MEDIUM', confidence: best.score,
-    explanation: `${best.class} visible with screen on` }
+  if (screen === 'unclear') {
+    return { category: 'DEVICE', severity: 'MEDIUM', confidence: best.score,
+      explanation: `${best.class} visible — screen state unclear` }
+  }
+  return { category: 'DEVICE', severity: 'LOW', confidence: best.score,
+    explanation: `${best.class} visible with screen off` }
 }
 
 const phoneSignal = (dets, smoothed) => {
-    console.log("all detections:", dets.map(d => d.class + " " + d.score.toFixed(2)))
-
   const phoneDets = dets.filter(d => {
     if (d.class !== 'cell phone') return false
+
+    // High-confidence YOLO detections are trusted regardless of box shape —
+    // aspect ratio alone was rejecting valid phones (e.g. held at an angle,
+    // partially occluded by a hand), silently zeroing the signal even
+    // though YOLO correctly classified it as "cell phone".
+    if (d.score >= CONFIG.HIGH_THRESHOLD) return true
 
     const bw = d.box.x2 - d.box.x1
     const bh = d.box.y2 - d.box.y1
 
-    // if touches edge, keep it regardless of aspect ratio
     const touchesEdge = d.box.x1 < 10 || d.box.y1 < 10 || 
                         d.box.x2 > 630 || d.box.y2 > 630
     if (touchesEdge) return true
@@ -540,7 +552,6 @@ const trackers = [
     new ConditionTracker('EXTRA_PERSON', extraPersonSignal),
     new ConditionTracker('PHONE', phoneSignal, 0.85),
     new ConditionTracker('DEVICE', deviceSignal),
-
 ];
 
 function getZone(box) {
@@ -569,28 +580,117 @@ function getScreenBrightnessState(imageData, box) {
     const y2 = Math.min(MODEL_SIZE - 1, Math.ceil(box.y2));
     const data = imageData.data;
 
-    let boxSum = 0, boxCount = 0;
-    let fullSum  = 0, fullCount  = 0;
+    const bw = x2 - x1;
+    const bh = y2 - y1;
+    if (bw < 4 || bh < 4) return null;
+
+    // Split box into center region (inner 50%) vs border region (outer ring)
+    const cx1 = Math.floor(x1 + bw * 0.25);
+    const cy1 = Math.floor(y1 + bh * 0.25);
+    const cx2 = Math.floor(x1 + bw * 0.75);
+    const cy2 = Math.floor(y1 + bh * 0.75);
+
+    let centerSum = 0, centerCount = 0;
+    let borderSum = 0, borderCount = 0;
+    let fullSum   = 0, fullCount   = 0;
 
     for (let py = 0; py < MODEL_SIZE; py++) {
         for (let px = 0; px < MODEL_SIZE; px++) {
             const idx = (py * MODEL_SIZE + px) * 4;
             const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114;
             fullSum += lum; fullCount++;
+
             if (px >= x1 && px <= x2 && py >= y1 && py <= y2) {
-                boxSum += lum; boxCount++;
+                const inCenter = px >= cx1 && px <= cx2 && py >= cy1 && py <= cy2;
+                if (inCenter) { centerSum += lum; centerCount++; }
+                else          { borderSum += lum; borderCount++; }
             }
         }
     }
 
-    if (boxCount === 0 || fullCount === 0) return null;
-    const boxBrightness  = boxSum / boxCount;
-    const fullBrightness = fullSum / fullCount;
-    const ratio = fullBrightness > 0 ? boxBrightness / fullBrightness : 1;
+    if (centerCount === 0 || borderCount === 0 || fullCount === 0) return null;
 
-    if (ratio > 0.88) return 'on';
-    if (ratio > 0.70) return 'unclear';
+    const centerBrightness = centerSum / centerCount;
+    const borderBrightness = borderSum / borderCount;
+    const fullBrightness   = fullSum   / fullCount;
+
+    // How much brighter is the box vs the scene
+    const sceneRatio = fullBrightness > 0 ? centerBrightness / fullBrightness : 1;
+    // How uniformly bright is the box (center vs border)
+    // A live screen is uniform — center ≈ border
+    // A reflection is patchy — center much brighter than border
+    const uniformity = borderBrightness > 0 ? centerBrightness / borderBrightness : 1;
+
+    console.log('[screen] sceneRatio:', sceneRatio.toFixed(3), 'uniformity:', uniformity.toFixed(3), 'centerBrightness:', centerBrightness.toFixed(1));
+
+    // Screen on: uniform surface AND either brighter than scene OR absolutely bright enough
+    if (uniformity < 1.8 && (sceneRatio > 0.75 || centerBrightness > 80)) return 'on';
+    // Bright but patchy = reflection
+    if (sceneRatio > 0.75 && uniformity >= 1.8) return 'unclear';
+    // Dim and patchy = off
     return 'off';
+}
+
+// ─── Person lock ─────────────────────────────────────────────
+let _lockedPersonBox  = null   // the box we're tracking
+let _lockedMissFrames = 0      // consecutive frames without a match
+const LOCK_IOU_MIN    = 0.25   // minimum IoU to count as "same person"
+const LOCK_MISS_MAX   = 10     // frames before lock resets (person genuinely left)
+
+function getLockedPersonBox(persons) {
+  if (persons.length === 0) {
+    _lockedMissFrames++
+    if (_lockedMissFrames >= LOCK_MISS_MAX) {
+      _lockedPersonBox  = null
+      _lockedMissFrames = 0
+    }
+    return _lockedPersonBox
+  }
+
+  // If no lock yet, lock onto highest-confidence person
+  if (_lockedPersonBox === null) {
+    const best = persons.reduce((a, b) => b.score > a.score ? b : a)
+    _lockedPersonBox  = best.box
+    _lockedMissFrames = 0
+    return _lockedPersonBox
+  }
+
+  // Find the detection that best overlaps our locked person
+  // Ignore boxes smaller than 2% of frame area (distant/partial persons)
+  const MIN_BOX_AREA = 640 * 640 * 0.02
+  let bestIou = 0, bestBox = null
+  for (const p of persons) {
+    const area = (p.box.x2 - p.box.x1) * (p.box.y2 - p.box.y1)
+    if (area < MIN_BOX_AREA) continue
+    const overlap = iou(_lockedPersonBox, p.box)
+    if (overlap > bestIou) { bestIou = overlap; bestBox = p.box }
+  }
+
+  if (bestIou >= LOCK_IOU_MIN) {
+    // Scale smoothing by match quality — weak matches barely move the lock,
+    // strong matches (person clearly identified) update it more aggressively.
+    // IoU 0.25 → a=0.15 (mostly trust old position)
+    // IoU 0.75 → a=0.55 (mostly trust new position)
+    // IoU 1.00 → a=0.70 (high confidence, follow quickly)
+    const a = Math.min(0.70, 0.15 + (bestIou - LOCK_IOU_MIN) * 1.1)
+    _lockedPersonBox = {
+      x1: _lockedPersonBox.x1 * (1-a) + bestBox.x1 * a,
+      y1: _lockedPersonBox.y1 * (1-a) + bestBox.y1 * a,
+      x2: _lockedPersonBox.x2 * (1-a) + bestBox.x2 * a,
+      y2: _lockedPersonBox.y2 * (1-a) + bestBox.y2 * a,
+    }
+    _lockedMissFrames = 0
+  } else {
+    // No detection overlaps our person — they may have moved or left
+    _lockedMissFrames++
+    if (_lockedMissFrames >= LOCK_MISS_MAX) {
+      _lockedPersonBox  = null
+      _lockedMissFrames = 0
+    }
+    // Return stale box for now so motion worker doesn't lose exclusion zone
+  }
+
+  return _lockedPersonBox
 }
 
 function onDetectionFrame(detections, imageData) {
@@ -604,14 +704,15 @@ function onDetectionFrame(detections, imageData) {
     const phoneRawConf = detections
     .filter(d => d.class === 'cell phone')
     .reduce((max, d) => Math.max(max, d.score), 0)
+    if (phoneRawConf > 0) console.log('[DEBUG onDetectionFrame]', phoneRawConf, 'rawDets:', detections.filter(d => d.class === 'cell phone').map(d => d.score))
 
 const phoneDet = detections.find(d => d.class === 'cell phone')
     const phoneZone = phoneDet ? getZone(phoneDet.box) : null
 
-    const persons = detections.filter(d => d.class === 'person')
+    const persons = detections.filter(d => d.class === 'person' && d.score > 0.5)
     const personZones = persons.map(d => getZone(d.box))
 
-    const personBox = detections.find(d => d.class === 'person' && d.score > 0.5)?.box || null
+    const personBox = getLockedPersonBox(persons)
 
     const overall = results.some(r => r.state === 'RED') ? 'RED'
         : results.some(r => r.state === 'YELLOW') ? 'YELLOW'
@@ -626,7 +727,7 @@ const phoneDet = detections.find(d => d.class === 'cell phone')
     const deviceClass = bestDeviceDet?.class || null
     let phoneScreenState = null;
     if (phoneDet) {
-        phoneScreenState = getPhoneScreenState(imageData, phoneDet.box);
+        phoneScreenState = getScreenBrightnessState(imageData, phoneDet.box);
     }
     const phoneIncident = classifyPhone(detections, imageData)
     const deviceIncident = classifyDevice(detections, imageData)
@@ -721,7 +822,14 @@ async function startProcessing() {
             
             snapshotBitmap.close();
             // OPTIONAL LOG
-            postMessage(onDetectionFrame(detections, imageData));
+            const update = onDetectionFrame(detections, imageData);
+
+console.log(
+  "[DEBUG before postMessage]",
+  update.phoneRawConf
+);
+
+postMessage(update);
 
 
         } catch (err) {

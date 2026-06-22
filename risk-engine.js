@@ -98,6 +98,33 @@ let gazeScoreSamples = 0
 const GAZE_FLAG_COOLDOWN = 30000   // 30s between repeated gaze-only flags
 const GAZE_RESOLVE_GRACE = 10000   // 10s before resolving a gaze flag
 
+const CATEGORY_CONFIRM_TICKS = 8
+const CATEGORY_COOLDOWN_MS = 60000
+const categoryTicks = {}
+const lastCategoryCloseTime = {}
+
+function evaluateIncident(category, incident) {
+  const now = Date.now()
+  const t = categoryTicks[category] || (categoryTicks[category] = { hitTicks: 0, clearTicks: 0 })
+
+  if (incident) {
+    t.hitTicks++
+    t.clearTicks = 0
+    const cooldownPassed = now - (lastCategoryCloseTime[category] || 0) > CATEGORY_COOLDOWN_MS
+    const alreadyActive = !!activeIncidents[category]
+    if (!alreadyActive && t.hitTicks >= CATEGORY_CONFIRM_TICKS && cooldownPassed) {
+      triggerIncident(incident)
+    }
+  } else {
+    t.clearTicks++
+    t.hitTicks = 0
+    if (activeIncidents[category] && t.clearTicks >= CATEGORY_CONFIRM_TICKS) {
+      resolveIncident(category)
+      lastCategoryCloseTime[category] = now
+    }
+  }
+}
+
 export function scoreWindow() {
   const total = signals.framesAnalyzed
   if (total === 0) return 0
@@ -241,8 +268,15 @@ function triggerIncident(incident) {
     resolveIncident(incident.category)
   }
 
+  const otherActive = Object.keys(activeIncidents).filter(c => c !== incident.category)
+  const correlated = otherActive.length > 0
+  const severity = correlated ? 'HIGH' : incident.severity
+  const explanation = correlated
+    ? `${incident.explanation} — overlapping with ${otherActive.join(', ')}`
+    : incident.explanation
+
   const id = Date.now()
-  activeIncidents[incident.category] = { id, severity: incident.severity }
+  activeIncidents[incident.category] = { id, severity }
 
   const list = document.getElementById('incidents-list')
   const empty = document.getElementById('empty-state')
@@ -251,21 +285,23 @@ function triggerIncident(incident) {
   const msg = {
     id,
     category: incident.category,
-    severity: incident.severity,
+    severity,
     confidence: incident.confidence,
-    explanation: incident.explanation,
+    explanation,
     name: incident.category.toLowerCase(),
     flagType: incident.category,
-    description: incident.explanation,
+    description: explanation,
+    correlated,
     startTime: suspicionStartTime || window.realTime(),
     timestamp: performance.now() * 1000,
     belief: incident.confidence,
-    proof: null
+    proof: typeof window.captureProof === 'function' ? window.captureProof() : null
   }
 
   const card = window.createIncidentCard(msg, true)
   list.insertBefore(card, list.firstChild)
   window.addFlag(msg)
+  if (typeof window.updateRiskTimeline === 'function') window.updateRiskTimeline(currentRisk, msg)
 }
 
 function resolveIncident(category) {
@@ -428,7 +464,8 @@ export function checkForFlag() {
 
   const cooldownPassed = now - lastIncidentCloseTime > INCIDENT_COOLDOWN_MS
 
-  if (consecutiveHighTicks >= CONFIRMATION_TICKS && cooldownPassed && !activeIncidentId) {
+  const anyCategoryActive = Object.keys(activeIncidents).length > 0
+  if (consecutiveHighTicks >= CONFIRMATION_TICKS && cooldownPassed && !activeIncidentId && !anyCategoryActive) {
     activeIncidentId = Date.now()
     const context = generateFlagContext()
     incidentStartTime = performance.now() * 1000
@@ -447,13 +484,14 @@ export function checkForFlag() {
       timestamp: incidentStartTime,
       startTime: suspicionStartTime || window.realTime(),
       belief: currentRisk / 100,
-      proof: null,
+      proof: typeof window.captureProof === 'function' ? window.captureProof() : null,
       severity: context.severity
     }
 
     const card = window.createIncidentCard(msg, true)
     list.insertBefore(card, list.firstChild)
     window.addFlag(msg)
+    if (typeof window.updateRiskTimeline === 'function') window.updateRiskTimeline(currentRisk, msg)
     document.getElementById("incident-count").textContent = ++window._incidentCount || 1
     document.getElementById("incident-count").style.display = "inline"
   } else if (consecutiveLowTicks >= CONFIRMATION_TICKS && activeIncidentId && !activeBehavioralFlag) {
@@ -464,7 +502,7 @@ export function checkForFlag() {
         startedAt: suspicionStartTime || window.realTime(),
         timestamp: lastSuspiciousTime || window.realTime(),
         belief: currentRisk / 100,
-        proof: null
+        proof: typeof window.captureProof === 'function' ? window.captureProof() : null,
       })
       window.removeFlag(activeIncidentId)
     }
@@ -481,13 +519,15 @@ const extraPersonActive = rawPersonCount > 1 || results.some(r => r.condition ==
 const anyPersonDetected = rawPersonCount >= 1  
 const phoneActive = phoneRawConf > 0.35
 
-  results.forEach(r => {
-    if (r.condition === 'PERSON_MISSING' && r.state !== 'OK' && !extraPersonActive && !phoneActive && !anyPersonDetected) signals.faceAbsentCount++
-    if (r.condition === 'EXTRA_PERSON' && r.state !== 'OK') signals.multipleFacesCount++
-    if (r.condition === 'GAZE_AWAY' && r.state === 'AWAY') signals.gazeAwayCount++
-    if (phoneRawConf > 0.35) signals.phoneDetectedCount++
-    if (deviceRawConf > 0.35) signals.deviceDetectedCount++
-  })
+results.forEach(r => {
+  if (r.condition === 'PERSON_MISSING' && r.state !== 'OK' && !extraPersonActive && !phoneActive && !anyPersonDetected) signals.faceAbsentCount++
+  if (r.condition === 'EXTRA_PERSON' && r.state !== 'OK') signals.multipleFacesCount++
+  if (r.condition === 'GAZE_AWAY' && r.state === 'AWAY') signals.gazeAwayCount++
+})
+
+// frame-level counters belong outside the per-tracker loop
+if (phoneRawConf > 0.35) signals.phoneDetectedCount++
+if (deviceRawConf > 0.35) signals.deviceDetectedCount++
 
   if (phoneZone) lastPhoneZone = phoneZone
   if (personZones.length > 0) lastPersonZones = personZones
@@ -503,11 +543,20 @@ const phoneActive = phoneRawConf > 0.35
 
   if (signals.multipleFacesCount > 0) conditionDurations.multiPerson += (samplingInterval / 1000)
   else conditionDurations.multiPerson = 0
-if (phoneIncident) triggerIncident(phoneIncident)
-  else resolveIncident('PHONE')
-
-  if (deviceIncident) triggerIncident(deviceIncident)
-  else resolveIncident('DEVICE')
+const multiIncident = rawPersonCount > 1
+    ? { category: 'MULTI', severity: 'MEDIUM', confidence: Math.min(1, (rawPersonCount - 1) * 0.5),
+        explanation: `${rawPersonCount} persons detected in frame` }
+    : null
+  evaluateIncident('PHONE', phoneIncident)
+  evaluateIncident('DEVICE', deviceIncident)
+  const absentIncident = results.some(r => r.condition === 'PERSON_MISSING' && r.state === 'RED')
+    ? { category: 'PRESENCE', severity: 'MEDIUM', confidence: 0.8,
+        explanation: 'Candidate not visible in frame' }
+    : null
+  evaluateIncident('PHONE', phoneIncident)
+  evaluateIncident('DEVICE', deviceIncident)
+  evaluateIncident('MULTI', multiIncident)
+  evaluateIncident('PRESENCE', absentIncident)
 
   const isSuspicious = signals.faceAbsentCount > 0 ||
     signals.phoneDetectedCount > 0 ||
@@ -633,9 +682,8 @@ export function updateGazeSignals(gaze) {
 
   lastGazeMsg = gaze;
   updateFacePosition(gaze.faceX, gaze.faceY);
-  const gazeIncident = classifyGazeAway(gaze)
-  if (gazeIncident) triggerIncident(gazeIncident)
-  else resolveIncident('GAZE')
+const gazeIncident = classifyGazeAway(gaze)
+  evaluateIncident('GAZE', gazeIncident)
 }
 
 function checkForGazeFlag(gaze) {
@@ -754,8 +802,12 @@ function resolveBehavioralFlag() {
   lastBehavioralFlagId = null
 }
 
+let lastWindowSnapshot = null  // last completed window — what the UI should show
+
 setInterval(() => {
   const windowScore = scoreWindow()
+  // Snapshot before reset so the UI always has a complete window to display
+  lastWindowSnapshot = { ...signals }
   updateRiskScore(windowScore)
   signals = {
     framesAnalyzed: 0,
@@ -765,12 +817,12 @@ setInterval(() => {
     phoneDetectedCount: 0,
     deviceDetectedCount: 0
   }
-  // Reset gaze score accumulator each window
   gazeScoreAccum = 0
   gazeScoreSamples = 0
 }, SCORE_INTERVAL_MS)
 
-window._signals = signals
+window._signals      = () => signals
+window._lastSnapshot = () => lastWindowSnapshot || signals  // falls back to live if no window completed yet
 window._currentRisk = () => currentRisk
 window._getRisk = () => currentRisk
 window._setSignals = (key, val) => { signals[key] = val }

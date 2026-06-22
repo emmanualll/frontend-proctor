@@ -322,6 +322,15 @@ body {
 }
 .cam-control:hover, .cam-control.active { color: var(--text-main); background: var(--bg-hover); border-color: var(--border-2); }
 
+
+.gaze-debug-panel { display:flex; flex-direction:column; gap:6px; padding:10px 12px; margin-top:8px; background:var(--surface-2); border:1px solid var(--border); border-radius:var(--radius-sm); font-family:var(--font-mono); }
+.gaze-debug-panel[hidden] { display:none; }
+.gaze-debug-row { display:grid; grid-template-columns:48px 1fr 40px; align-items:center; gap:8px; font-size:10.5px; color:var(--text-sub); }
+.gaze-debug-track { height:8px; border-radius:99px; background:var(--border); overflow:hidden; }
+.gaze-debug-fill { height:100%; width:0%; background:var(--accent); transition:width .15s ease; border-radius:99px; }
+.gaze-debug-val { text-align:right; color:var(--text-muted); }
+
+
 .camera-actions { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; flex: 1; }
 .cam-action-btn {
   width: 100%; padding: 6px 8px;
@@ -745,6 +754,8 @@ body {
 .incident-proof { border-top: 1px solid var(--border); position: relative; }
 .incident-proof canvas { display: block; width: 100%; height: 64px; object-fit: cover; transition: opacity 0.15s; }
 .incident-proof canvas:hover { opacity: 0.78; }
+.incident-proof { display: none; }
+.analytics-panel--history .incident-proof { display: block; }
 .proof-label, .belief-chip {
   position: absolute; bottom: 5px; font-size: 8.5px; font-family: var(--font-mono);
   padding: 2px 5px; border-radius: 3px; background: rgba(0,0,0,0.65); color: rgba(255,255,255,0.7);
@@ -853,6 +864,16 @@ body {
   font-size: 11px; padding: 6px 9px; background: var(--surface-2);
   border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: var(--font-mono); color: var(--text-sub);
 }
+.ce-incident-row.ce-incident-card { flex-direction: column; align-items: stretch; gap: 6px; }
+.ce-incident-head { display: flex; justify-content: space-between; align-items: center; }
+.ce-incident-sev { font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 99px; letter-spacing: 0.05em; }
+.ce-incident-sev-danger { background: var(--danger-bg); color: var(--danger-fg); }
+.ce-incident-sev-warn { background: var(--warn-bg); color: var(--warn-fg); }
+.ce-incident-sev-ok { background: var(--ok-bg); color: var(--ok-fg); }
+.ce-incident-time { color: var(--text-muted); font-size: 10px; }
+.ce-incident-explanation { color: var(--text-sub); font-size: 11px; }
+.ce-incident-confidence { color: var(--text-muted); font-size: 10px; }
+.ce-incident-snapshot { width: 100%; border-radius: var(--radius-sm); border: 1px solid var(--border); }
 .card-expand-explain p { font-size: 12px; color: var(--text-sub); line-height: 1.6; }
 
 /* ═══════════════════════════ PROOF MODAL ═══════════════════════════ */
@@ -975,7 +996,7 @@ body {
 </script>
 
 <style id="ui-overrides">
-  .app{padding-bottom:248px;}
+  .app{padding-bottom:200px;}
   .top-section{
     display:grid;
     grid-template-columns:minmax(280px, 340px) minmax(0, 1fr);
@@ -1125,8 +1146,24 @@ body {
     font-size:11px;
     font-variant-numeric:tabular-nums;
   }
-  .score-row-label{color:var(--text-sub);}
+.score-row-label{color:var(--text-sub);}
   .score-row-value{color:var(--text-main);}
+  .score-explainer-intro{
+    margin:0;
+    font-family:var(--font-mono);
+    font-size:10.5px;
+    line-height:1.5;
+    color:var(--text-muted);
+  }
+  .score-explainer-note{
+    margin:0;
+    font-family:var(--font-mono);
+    font-size:10.5px;
+    line-height:1.5;
+    color:var(--text-sub);
+    padding-top:4px;
+    border-top:1px solid rgba(255,255,255,.04);
+  }
   .timeline-stage{
     padding:8px 16px 6px;
     flex-shrink:0;
@@ -1180,18 +1217,18 @@ body {
     pointer-events:none;
   }
   .timeline-marker{
-    position:absolute;
-    width:12px;
-    height:12px;
-    border-radius:999px;
-    border:2px solid #fff;
-    box-shadow:0 0 0 0 rgba(255,255,255,.18);
-    transform:translate(-50%, -50%) scale(.9);
-    cursor:pointer;
-    pointer-events:auto;
-    transition:transform .2s ease, box-shadow .2s ease, opacity .2s ease;
-    animation:markerPulse 2.8s infinite;
-  }
+  position:absolute;
+  width:20px;
+  height:20px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:12px;
+  transform:translate(-50%, -50%) scale(.9);
+  cursor:pointer;
+  pointer-events:auto;
+  transition:transform .2s ease, opacity .2s ease;
+}
   .timeline-marker::before{
     content:'';
     position:absolute;
@@ -1203,7 +1240,7 @@ body {
   }
   .timeline-marker:hover{transform:translate(-50%, -50%) scale(1.2);}
   .timeline-marker.selected{transform:translate(-50%, -50%) scale(1.5);}
-  .timeline-marker[data-severity="critical"]{background:var(--danger); color:var(--danger); box-shadow:0 0 18px rgba(239,68,68,.45);}
+  .timeline-marker[data-severity="critical"]{background:var(--danger); color:var(--danger); box-shadow:0 0 18px rgba(239,68,68,.45); animation: markerPulse 2.8s infinite;}
   .timeline-marker[data-severity="device"]{background:var(--device); color:var(--device); box-shadow:0 0 18px rgba(249,115,22,.45);}
   .timeline-marker[data-severity="presence"]{background:var(--presence); color:var(--presence); box-shadow:0 0 18px rgba(245,158,11,.45);}
   .timeline-marker[data-severity="behavioral"]{background:var(--behavioral); color:var(--behavioral); box-shadow:0 0 18px rgba(99,102,241,.45);}
@@ -1246,6 +1283,11 @@ body {
     color:var(--text-sub);
     margin-top:4px;
   }
+  .startup-overlay { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: var(--bg-1, #0a0e14); transition: opacity .5s ease; }
+.startup-overlay.hidden { opacity: 0; pointer-events: none; }
+.startup-scan { position: absolute; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); box-shadow: 0 0 12px var(--accent); animation: startupScan 1.8s ease-in-out infinite; }
+@keyframes startupScan { 0% { top: 8%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { top: 92%; opacity: 0; } }
+.startup-text { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-sub); }
 
   .flags-panel{
     position:fixed;
@@ -1254,13 +1296,40 @@ body {
     bottom:16px;
     top:auto;
     width:auto;
-    max-height:220px;
+    height:160px;
+    min-height:60px;
+    max-height:60vh;
     border-radius:24px;
     z-index:60;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+  }
+  .flags-resize-handle{
+    position:absolute;
+    top:0; left:0; right:0;
+    height:10px;
+    cursor:ns-resize;
+    z-index:10;
+    border-radius:24px 24px 0 0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .flags-resize-handle::after{
+    content:'';
+    width:32px;
+    height:3px;
+    border-radius:99px;
+    background:var(--border-2);
+  }
+  .flags-resize-handle:hover::after{
+    background:var(--text-muted);
   }
   .flags-panel-head{
-    padding:12px 14px;
+    padding:8px 14px;
     font-size:10px;
+    flex-shrink:0;
   }
   .flags-list{
     display:grid;
@@ -1269,8 +1338,10 @@ body {
     gap:10px;
     overflow-x:auto;
     overflow-y:hidden;
-    padding:12px;
-    align-items:stretch;
+    padding:10px 12px;
+    align-items:start;
+    flex:1;
+    min-height:0;
   }
   .flags-empty{
     min-height:120px;
@@ -1312,6 +1383,9 @@ body {
     box-shadow:0 30px 80px rgba(0,0,0,.45);
     padding:22px;
   }
+  .risk-ring-wrap { position: relative; width: 92px; height: 92px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.risk-ring { position: absolute; top: 0; left: 0; }
+.risk-number-row { align-items: center; }
   .analytics-modal-head,.incident-modal-head{
     display:flex;
     align-items:flex-start;
@@ -1518,6 +1592,10 @@ body {
 <div class="video-container" data-fit="contain" data-shape="full" id="video-container">
 <video autoplay="" id="video" muted="" playsinline=""></video>
 <!-- Kept in DOM for JS compat, hidden via CSS -->
+ <div class="startup-overlay" id="startup-overlay">
+  <div class="startup-scan"></div>
+  <div class="startup-text" id="startup-text">Initializing camera…</div>
+</div>
 <div class="video-overlay">
 <div class="status-pill" id="pill-person-ov"><span class="pill-dot"></span><i aria-hidden="true" class="ti ti-user" style="font-size:11px"></i>Person</div>
 <div class="status-pill" id="pill-multi-ov"><span class="pill-dot"></span><i aria-hidden="true" class="ti ti-users" style="font-size:11px"></i>Multi-person</div>
@@ -1539,6 +1617,24 @@ body {
 <div class="camera-actions">
 <button class="cam-action-btn" id="eye-toggle-btn" onclick="toggleEyeTracking()">👁 Eye tracking: ON</button>
 <button class="cam-action-btn" id="recal-btn" onclick="recalibrateGaze()">↺ Recalibrate gaze</button>
+<button class="cam-action-btn" id="gaze-debug-toggle-btn" onclick="toggleGazeDebugPanel()">📊 Show Eye Tracking</button>
+<div class="gaze-debug-panel" id="gaze-debug-panel" hidden>
+  <div class="gaze-debug-row">
+    <span>Yaw</span>
+    <div class="gaze-debug-track"><div class="gaze-debug-fill" id="gaze-debug-x-fill"></div></div>
+    <span class="gaze-debug-val" id="gaze-debug-x-val">0%</span>
+  </div>
+  <div class="gaze-debug-row">
+    <span>Pitch</span>
+    <div class="gaze-debug-track"><div class="gaze-debug-fill" id="gaze-debug-y-fill"></div></div>
+    <span class="gaze-debug-val" id="gaze-debug-y-val">0%</span>
+  </div>
+  <div class="gaze-debug-row">
+    <span>Iris</span>
+    <div class="gaze-debug-track"><div class="gaze-debug-fill" id="gaze-debug-iris-fill"></div></div>
+    <span class="gaze-debug-val" id="gaze-debug-iris-val">0%</span>
+  </div>
+</div>
 <button class="cam-action-btn cam-action-btn--status" disabled="" id="phone-screen-btn" title="Detected when a phone is visible">📱 Screen: <span id="phone-screen-status">–</span></button>
 </div>
 </div>
@@ -1547,7 +1643,7 @@ body {
 <div class="risk-readout">
 <span class="risk-readout-label">Risk Score</span>
 <div class="risk-number-row">
-<span class="risk-number" id="risk-display">0</span>
+<div class="risk-ring-wrap"><svg class="risk-ring" id="risk-ring"></svg><span class="risk-number" id="risk-display">0</span></div>
 <span class="risk-status-sub" id="risk-status-sub">Normal</span>
 </div>
 </div>
@@ -1595,36 +1691,38 @@ body {
 <i aria-hidden="true" class="ti ti-chevron-down"></i>
 </summary>
 <div class="score-explainer-body">
+<p class="score-explainer-intro">Risk score accumulates when a signal is active and decays when it clears — it is not a direct average of the percentages below.</p>
 <div class="score-metric">
-<span class="score-metric-label">Frames Analyzed</span>
-<span class="score-metric-value" id="frames-analyzed">200</span>
+<span class="score-metric-label">Frames Analyzed (last <span id="window-seconds">5</span>s)</span>
+<span class="score-metric-value" id="frames-analyzed">0</span>
 </div>
 <div class="score-rows">
 <div class="score-row">
 <span class="score-row-label">Person Absent</span>
-<span class="score-row-value" id="score-person">162/200 frames · 81%</span>
+<span class="score-row-value" id="score-person">0/0 frames (5s) · 0%</span>
 </div>
 <div class="score-row">
 <span class="score-row-label">Multiple Persons</span>
-<span class="score-row-value" id="score-multi">84/200 frames · 42%</span>
+<span class="score-row-value" id="score-multi">0/0 frames (5s) · 0%</span>
 </div>
 <div class="score-row">
 <span class="score-row-label">Phone Visible</span>
-<span class="score-row-value" id="score-phone">126/200 frames · 63%</span>
+<span class="score-row-value" id="score-phone">0/0 frames (5s) · 0%</span>
 </div>
 <div class="score-row">
 <span class="score-row-label">Device Visible</span>
-<span class="score-row-value" id="score-device">62/200 frames · 31%</span>
+<span class="score-row-value" id="score-device">0/0 frames (5s) · 0%</span>
 </div>
 <div class="score-row">
 <span class="score-row-label">Gaze Anomaly</span>
-<span class="score-row-value" id="score-gaze">0/200 frames · 0%</span>
+<span class="score-row-value" id="score-gaze">0/0 frames (5s) · 0%</span>
 </div>
 </div>
 <div class="score-metric score-metric--risk">
-<span class="score-metric-label">Current Weighted Risk</span>
-<span class="score-metric-value" id="score-weighted-risk">72</span>
+<span class="score-metric-label">Current Risk Score</span>
+<span class="score-metric-value" id="score-weighted-risk">0</span>
 </div>
+<p class="score-explainer-note" id="score-explainer-note">Score is steady.</p>
 </div>
 </details>
 </div></div>
@@ -1640,6 +1738,7 @@ body {
 <!-- /.app#main-layout -->
 <!-- ═══════ FLOATING ACTIVE FLAGS PANEL ═══════ -->
 <div class="flags-panel" id="flags-section">
+<div class="flags-resize-handle" id="flags-resize-handle"></div>
 <div class="flags-panel-head">
 <i aria-hidden="true" class="ti ti-flag-3"></i>
 <span>Active Flags</span>
@@ -1885,8 +1984,8 @@ body {
 </div>
 <div class="incidents-list" id="incidents-list">
 <div class="empty-state" id="empty-state">
-<i aria-hidden="true" class="ti ti-clock"></i>
-<p>No incidents recorded</p>
+<i aria-hidden="true" class="ti ti-shield-check"></i>
+<p>Clear so far — nothing flagged this session</p>
 </div>
 </div>
 </div>
@@ -1954,23 +2053,6 @@ body {
 </div>
 <script>
 
-  let eyeTrackingEnabled = true
-function toggleEyeTracking() {
-  eyeTrackingEnabled = !eyeTrackingEnabled
-  const btn = document.getElementById('eye-toggle-btn')
-  btn.textContent = `👁 eye tracking: ${eyeTrackingEnabled ? 'ON' : 'OFF'}`
-  btn.style.color = eyeTrackingEnabled ? 'var(--text-muted)' : 'var(--risk-high)'
-  btn.style.borderColor = eyeTrackingEnabled ? 'var(--border)' : 'var(--risk-high)'
-  if (typeof setEyeTracking === 'function') setEyeTracking(eyeTrackingEnabled)
-}
-window.toggleEyeTracking = toggleEyeTracking
-function recalibrateGaze() {
-  const gw = document.getElementById('recal-btn')._gazeWorker
-  if (!gw) return
-  gw.postMessage({ type: 'recalibrate' })
-  window.showCalibrationNotice(true, 'Look straight at the camera...')
-}
-window.recalibrateGaze = recalibrateGaze
   // Theme toggle
   const themeBtn  = document.getElementById('theme-btn');
   const themeIcon = document.getElementById('theme-icon');
@@ -2035,6 +2117,12 @@ window.recalibrateGaze = recalibrateGaze
       el.textContent = cur;
       el.className = 'risk-number' + (cur >= 80 ? ' critical' : cur >= 60 ? ' high' : cur >= 30 ? ' amber' : '');
       _dispRisk = cur;
+      if (window.renderConfidenceRing) {
+        window.renderConfidenceRing(document.getElementById('risk-ring'), cur / 100, {
+          size: 92, stroke: 6,
+          color: cur >= 80 ? 'var(--risk-crit)' : cur >= 60 ? 'var(--danger)' : cur >= 30 ? 'var(--warn)' : 'var(--ok)'
+        })
+      }
       if (p < 1) _riskAnimFrame = requestAnimationFrame(step);
       else {
         _dispRisk = end;
@@ -2200,24 +2288,63 @@ function recalibrateGaze() {
   const _tlCanvas = document.getElementById('risk-timeline');
   const _tlTip    = document.getElementById('timeline-tooltip');
 
+function _tlHitTest(e) {
+    const n = _riskBuffer.length;
+    if (n < 2) return null;
+    const rect   = _tlCanvas.getBoundingClientRect();
+    const PAD    = { top: 18, bottom: 10, left: 8, right: 8 };
+    const chartW = _tlCanvas.width  - PAD.left - PAD.right;
+    const chartH = _tlCanvas.height - PAD.top  - PAD.bottom;
+    const mx = (e.clientX - rect.left)  * (_tlCanvas.width  / rect.width);
+    const my = (e.clientY - rect.top)   * (_tlCanvas.height / rect.height);
+    const xOf = i => PAD.left + (i / (TIMELINE_CAPACITY - 1)) * chartW;
+    const yOf = s => PAD.top  + (1 - s / 100) * chartH;
+    for (let i = 0; i < n; i++) {
+      if (!_riskBuffer[i].flagEvent) continue;
+      const x = xOf(TIMELINE_CAPACITY - n + i);
+      const y = yOf(_riskBuffer[i].score);
+      const dx = mx - x, dy = my - y;
+      if (dx * dx + dy * dy <= 100) return { idx: i, pt: _riskBuffer[i], x, y }; // 10px radius
+    }
+    return null;
+  }
+
   _tlCanvas.addEventListener('mousemove', (e) => {
     const n = _riskBuffer.length;
-    if (n < 2) return;
-    const rect = _tlCanvas.getBoundingClientRect();
-    const PAD  = { left: 8, right: 8 };
-    const chartW = _tlCanvas.width - PAD.left - PAD.right;
-    const relX = (e.clientX - rect.left - PAD.left) / chartW;
-    const idx  = Math.round(relX * (TIMELINE_CAPACITY - 1)) - (TIMELINE_CAPACITY - n);
-    if (idx < 0 || idx >= n) { _tlTip.style.display = 'none'; return; }
-    const pt = _riskBuffer[idx];
-    _tlTip.style.display = 'block';
-    _tlTip.style.left = (e.clientX - rect.left) + 'px';
-    _tlTip.style.top  = '4px';
-    _tlTip.textContent = `${pt.score}` + (pt.flagEvent ? ` · ${pt.flagEvent.flagType}` : '');
+    if (n < 2) { _tlTip.style.display = 'none'; return; }
+    const hit = _tlHitTest(e);
+    if (hit) {
+      const fe = hit.pt.flagEvent;
+      _tlTip.innerHTML = `
+        <div class="tt-title">${fe.flagType || fe.type || 'Incident'}</div>
+        <div class="tt-row"><span>Score</span><span>${hit.pt.score}</span></div>
+        <div class="tt-row"><span>Severity</span><span>${fe.severity || '—'}</span></div>
+        <div class="tt-row"><span>Time</span><span>${fe.startTime || fe.time || '—'}</span></div>
+        <div class="tt-row"><span>Click to open</span><span>↗</span></div>
+      `;
+      _tlTip.style.display = 'block';
+      const rect = _tlCanvas.getBoundingClientRect();
+      _tlTip.style.left = (e.clientX - rect.left) + 'px';
+      _tlTip.style.top  = '4px';
+      _tlCanvas.style.cursor = 'pointer';
+    } else {
+      _tlTip.style.display = 'none';
+      _tlCanvas.style.cursor = '';
+    }
   });
 
   _tlCanvas.addEventListener('mouseleave', () => {
     _tlTip.style.display = 'none';
+    _tlCanvas.style.cursor = '';
+  });
+
+  _tlCanvas.addEventListener('click', (e) => {
+    const hit = _tlHitTest(e);
+    if (!hit) return;
+    const fe = hit.pt.flagEvent;
+    if (typeof window.openIncidentData === 'function') {
+      window.openIncidentData(fe);
+    }
   });
 
 const RISK_GRAPH_EMA_ALPHA = 0.1 // 0–1, lower = smoother/slower
@@ -2274,6 +2401,24 @@ document.getElementById('recal-btn')._gazeWorker = gazeWorker
   const proofCanvas = new OffscreenCanvas(320, 240);
 const proofCtx = proofCanvas.getContext('2d');
 
+function drawBitmapToCanvas(bitmap, canvas) {
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d').drawImage(bitmap, 0, 0)
+}
+
+window.captureProof = function() {
+  proofCtx.drawImage(video, 0, 0, proofCanvas.width, proofCanvas.height)
+  // NOTE: transferToImageBitmap() detaches proofCanvas's backing store, which
+  // breaks every capture after the first since this canvas is shared/reused.
+  // getImageData + putImageData on a throwaway canvas keeps proofCanvas intact
+  // so every signal (person/multi/phone/device/gaze) gets its own real snapshot.
+  const snapshot = new OffscreenCanvas(proofCanvas.width, proofCanvas.height)
+  const snapshotCtx = snapshot.getContext('2d')
+  snapshotCtx.drawImage(proofCanvas, 0, 0)
+  return snapshot.transferToImageBitmap()
+}
+
   const TARGET_CAPTURE_FPS = 8;
   const FRAME_INTERVAL_US  = 1_000_000 / TARGET_CAPTURE_FPS;
 
@@ -2322,6 +2467,13 @@ const proofCtx = proofCanvas.getContext('2d');
 function setBeliefBar(barId, valId, belief) {
   const bar = document.getElementById(barId);
   if (!bar) return;
+  const ring = document.getElementById(barId.replace('bar-', 'ring-'))
+  if (ring && window.renderConfidenceRing) {
+    window.renderConfidenceRing(ring, belief, {
+      size: 24, stroke: 3,
+      color: belief > 0.65 ? 'var(--danger)' : belief > 0.35 ? 'var(--warn)' : 'var(--ok)'
+    })
+  }
 
   const pct = Math.round(belief * 100);
   bar.style.width = pct + "%";
@@ -2387,6 +2539,37 @@ if (riskVal) {
     }
   }
 
+  const SIGNAL_KEY_MAP = {
+  PHONE: 'phone', DEVICE: 'device', GAZE: 'gaze', MULTI: 'multi',
+  CRITICAL: 'person', PRESENCE: 'person', BEHAVIORAL: 'multi', ANOMALY: 'motion'
+}
+
+function addRecentEventChip(key, msg) {
+  const card = document.getElementById('sigcard-' + key)
+  const container = card && card.querySelector('[data-role="chips"]')
+  if (!container) return
+
+  let snapshot = null
+  if (msg.proof) {
+    const c = document.createElement('canvas')
+    c.width = msg.proof.width
+    c.height = msg.proof.height
+    c.getContext('2d').drawImage(msg.proof, 0, 0)
+    snapshot = c.toDataURL('image/jpeg', 0.7)
+  }
+
+  const chip = document.createElement('div')
+  chip.className = 'sig-chip'
+  chip.dataset.severity = msg.severity || ''
+  chip.dataset.time = msg.startTime || realTime()
+  chip.dataset.explanation = msg.explanation || msg.description || ''
+  chip.dataset.confidence = msg.confidence != null ? msg.confidence : ''
+  if (snapshot) chip.dataset.snapshot = snapshot
+  chip.textContent = `${msg.severity || ''} · ${chip.dataset.time}`
+  container.prepend(chip)
+
+  while (container.children.length > 8) container.removeChild(container.lastChild)
+}
 
 
 function addFlag(msg) {
@@ -2394,6 +2577,8 @@ function addFlag(msg) {
   if (empty) empty.remove()
 
   const colors = getFlagColors(msg.flagType)
+const sigKey = SIGNAL_KEY_MAP[msg.category] || SIGNAL_KEY_MAP[msg.flagType]
+  if (sigKey) addRecentEventChip(sigKey, msg)
   const item = document.createElement("div")
   item.className = "flag-item"
   item.id = `flag-${msg.id}`
@@ -2437,9 +2622,34 @@ function addFlag(msg) {
       const list = document.getElementById("incidents-list")
       const empty = document.getElementById("empty-state")
       if (empty) empty.remove()
-      const incidentMsg = { ...msg, id: Date.now(), state: true, name: 'no_person_visible' }
+
+      // Derive the correct signal name from flagType instead of hardcoding
+      const flagType = msg.flagType || ''
+      const name =
+        flagType === 'CRITICAL' || flagType === 'PRESENCE' ? 'no_person_visible' :
+        flagType === 'DEVICE'                              ? 'cell_phone_visible' :
+        flagType === 'PHONE'                               ? 'cell_phone_visible' :
+        flagType === 'BEHAVIORAL'                          ? 'multiple_persons'   :
+        msg.name || 'no_person_visible'
+
+     const incidentMsg = {
+        ...msg,
+        id: Date.now(),
+        state: true,
+        name,
+        description: (msg.description ? msg.description + ' · ' : '') + 'Manually escalated by proctor',
+        manuallyEscalated: true
+      }
       const card = window.createIncidentCard(incidentMsg, true)
+      // Add a small "MANUAL" tag to the card
+      const badge = document.createElement('span')
+      badge.style.cssText = 'font-size:8.5px; font-family:var(--font-mono); font-weight:700; letter-spacing:0.05em; padding:1px 6px; border-radius:99px; background:var(--absent-bg); color:var(--absent); border:1px solid var(--absent-bd); margin-left:6px;'
+      badge.textContent = 'MANUAL'
+      const head = card.querySelector('.incident-name')
+      if (head) head.appendChild(badge)
       list.insertBefore(card, list.firstChild)
+      totalIncidents++
+      updateIncidentCount()
       item.querySelector('.flag-actions').innerHTML = '<span style="font-size:10px; color:var(--ok-fg); font-family:var(--font-mono);">✓ Escalated</span>'
     })
 
@@ -2545,7 +2755,7 @@ function getFlagColors(severityOrType) {
 
       const beliefChip = document.createElement("span");
       beliefChip.className = "belief-chip";
-      beliefChip.textContent = `belief ${msg.belief.toFixed(2)}`;
+      beliefChip.textContent = `belief ${typeof msg.belief === 'number' ? msg.belief.toFixed(2) : '—'}`;
 
       proofWrap.appendChild(canvas);
       proofWrap.appendChild(label);
@@ -2628,7 +2838,7 @@ gazeWorker.onmessage = (e) => {
 }
 
   if (msg.type !== 'gaze') return
-  if (!eyeTrackingEnabled) return
+if (!_eyeTrackingOn) return
 
 if (msg.state === 'calibrating') {
     window.showCalibrationNotice(true, `Look straight at the camera... ${msg.calibrationProgress}%`)
@@ -2644,6 +2854,8 @@ if (msg.state === 'calibrating') {
   console.log('gaze:', msg.state, 'score:', msg.score, 'deviation:', msg.deviation)
 
   updateGazeSignals(msg)
+    if (showGazeDebug) updateGazeDebugPanel(msg)
+
 }
 
 worker.onmessage = (e) => {
@@ -2658,9 +2870,8 @@ worker.onmessage = (e) => {
     if (cfg) setBeliefBar(cfg.barId, cfg.valId, msg.belief);
     return;
   }
-  proofCtx.drawImage(video, 0, 0, proofCanvas.width, proofCanvas.height);
-const proofBitmap = proofCanvas.transferToImageBitmap();
   if (msg.type === "update") {
+    console.log('[DEBUG main thread] phoneRawConf:', msg.phoneRawConf, 'full msg keys:', Object.keys(msg))
     updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount, msg.deviceRawConf, msg.deviceZone, msg.deviceClass, msg.phoneIncident, msg.deviceIncident)
     window.updatePhoneScreenState(msg.phoneScreenState === 'on' ? 'on' : msg.phoneScreenState === 'off' ? 'off' : null);
     window._lastPersonBox = msg.personBox;
@@ -2669,7 +2880,7 @@ const proofBitmap = proofCanvas.transferToImageBitmap();
 if (now - lastGazeFrameTime >= 100) {
   lastGazeFrameTime = now
   const gazeFrame = new VideoFrame(video)
-  gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now }, [gazeFrame])
+  gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now, personBox: window._lastPersonBox ?? null }, [gazeFrame])
 }
 
     worker.postMessage({
@@ -2712,6 +2923,76 @@ msg.proof = proofCanvas.transferToImageBitmap();
     activeIncidents.delete(msg.id);
   }
 };
+let showGazeDebug = false
+
+// Flags panel resize
+;(function() {
+  const handle = document.getElementById('flags-resize-handle')
+  const panel  = handle?.closest('.flags-panel')
+  if (!handle || !panel) return
+  let startY = 0, startH = 0
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    startY = e.clientY
+    startH = panel.getBoundingClientRect().height
+    handle.setPointerCapture(e.pointerId)
+  })
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.hasPointerCapture(e.pointerId)) return
+    const delta = startY - e.clientY  // dragging up = bigger
+    const newH  = Math.min(window.innerHeight * 0.6, Math.max(60, startH + delta))
+    panel.style.height = newH + 'px'
+    // update app bottom padding to match
+    const app = document.getElementById('main-layout')
+    if (app) app.style.paddingBottom = (newH + 32) + 'px'
+  })
+})()
+
+function toggleGazeDebugPanel() {
+  showGazeDebug = !showGazeDebug
+  const panel = document.getElementById('gaze-debug-panel')
+  const btn = document.getElementById('gaze-debug-toggle-btn')
+  if (panel) panel.hidden = !showGazeDebug
+  if (btn) btn.style.color = showGazeDebug ? 'var(--accent)' : ''
+}
+window.toggleGazeDebugPanel = toggleGazeDebugPanel
+
+function setGazeBar(key, frac) {
+  const pct = Math.round(Math.max(0, Math.min(1, frac)) * 100)
+  const fill = document.getElementById(`gaze-debug-${key}-fill`)
+  const val  = document.getElementById(`gaze-debug-${key}-val`)
+  if (fill) fill.style.width = `${pct}%`
+  if (val)  val.textContent = `${pct}%`
+}
+
+function updateGazeDebugPanel(gaze) {
+  const HARD_THRESHOLD = 14
+
+  // Yaw bar: dYaw clamped to ±HARD_THRESHOLD, mapped to 0–100%
+  const dYaw = (gaze.dYaw != null && isFinite(gaze.dYaw)) ? gaze.dYaw : 0
+  const yawPct = Math.min(1, Math.abs(dYaw) / HARD_THRESHOLD)
+  const xFill = document.getElementById('gaze-debug-x-fill')
+  const xVal  = document.getElementById('gaze-debug-x-val')
+  if (xFill) xFill.style.width = Math.round(yawPct * 100) + '%'
+  if (xVal)  xVal.textContent  = (dYaw >= 0 ? '+' : '') + dYaw + '°'
+
+  // Pitch bar
+  const dPitch = (gaze.dPitch != null && isFinite(gaze.dPitch)) ? gaze.dPitch : 0
+  const pitchPct = Math.min(1, Math.abs(dPitch) / HARD_THRESHOLD)
+  const yFill = document.getElementById('gaze-debug-y-fill')
+  const yVal  = document.getElementById('gaze-debug-y-val')
+  if (yFill) yFill.style.width = Math.round(pitchPct * 100) + '%'
+  if (yVal)  yVal.textContent  = (dPitch >= 0 ? '+' : '') + dPitch + '°'
+
+  // Iris bar: combined eye magnitude, 0–1 range mapped to 0–100%
+  const eyeX = (gaze.eyeX != null && isFinite(gaze.eyeX)) ? gaze.eyeX : 0
+  const eyeY = (gaze.eyeY != null && isFinite(gaze.eyeY)) ? gaze.eyeY : 0
+  const irisMag = Math.min(1, Math.hypot(eyeX, eyeY) / 0.5)
+  const irisFill = document.getElementById('gaze-debug-iris-fill')
+  const irisVal  = document.getElementById('gaze-debug-iris-val')
+  if (irisFill) irisFill.style.width = Math.round(irisMag * 100) + '%'
+  if (irisVal)  irisVal.textContent  = `x:${eyeX.toFixed(2)} y:${eyeY.toFixed(2)}`
+}
 
 function updateBeliefBar(id,val){
 
@@ -2722,21 +3003,36 @@ function updateBeliefBar(id,val){
     document.getElementById(id+"-val").textContent=
         val+"%";
 }
+function setStartupStatus(text) {
+  const el = document.getElementById('startup-text')
+  if (el) el.textContent = text
+}
+function hideStartupOverlay() {
+  const el = document.getElementById('startup-overlay')
+  if (el) el.classList.add('hidden')
+}
 
-
-  async function start() {
+ async function start() {
     document.getElementById("header-stat").textContent = "Requesting webcam...";
+    setStartupStatus("Requesting camera access…");
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: 640, height: 480 }
-    });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    } catch (e) {
+      setStartupStatus("Camera access denied — check permissions and reload");
+      return;
+    }
 
+    setStartupStatus("Starting video stream…");
     const video = document.getElementById("video");
     video.srcObject = stream;
     await video.play();
 
+    setStartupStatus("Calibrating detection models…");
     document.getElementById("header-stat").textContent = "Live";
     document.getElementById("rec-dot").classList.add("recording");
+    setTimeout(hideStartupOverlay, 600);
 
     const [track] = stream.getVideoTracks();
     const processor = new MediaStreamTrackProcessor({ track });
@@ -3043,7 +3339,7 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
   });
 
   function fmtAgo(ts) {
-    if (!ts) return 'No events yet';
+    if (!ts) return 'Clear so far';
     const s = Math.round((Date.now() - ts) / 1000);
     if (s < 60) return s + 's ago';
     const m = Math.floor(s / 60);
@@ -3413,6 +3709,54 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
     ctx.stroke();
   }
 
+  function exportIncidentReport() {
+  const rows = []
+  flagStore.forEach((data, id) => {
+    const canvas = document.querySelector(`#card-${CSS.escape(String(id))} canvas`) ||
+                   document.querySelector(`#flag-${CSS.escape(String(id))} .flag-proof`)
+    rows.push({
+      id,
+      category: data.flagType || data.category || data.type || '',
+      severity: data.severity || '',
+      confidence: typeof data.confidence === 'number' ? data.confidence : null,
+      explanation: data.explanation || data.description || '',
+      timestamp: data.startTime || data.time || '',
+      snapshot: canvas ? canvas.toDataURL('image/jpeg', 0.6) : null
+    })
+  })
+
+  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `proctorsense-incident-report-${Date.now()}.json`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+window.exportIncidentReport = exportIncidentReport
+
+function renderConfidenceRing(svgEl, pct, opts = {}) {
+  const { size = 36, stroke = 4, color } = opts
+  const r = (size - stroke) / 2
+  const c = size / 2
+  const circumference = 2 * Math.PI * r
+  const clamped = Math.max(0, Math.min(1, pct))
+  const offset = circumference * (1 - clamped)
+  svgEl.setAttribute('viewBox', `0 0 ${size} ${size}`)
+  svgEl.setAttribute('width', size)
+  svgEl.setAttribute('height', size)
+  svgEl.innerHTML = `
+    <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="var(--border)" stroke-width="${stroke}"/>
+    <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${color || 'var(--accent)'}" stroke-width="${stroke}"
+      stroke-linecap="round" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}"
+      transform="rotate(-90 ${c} ${c})" style="transition: stroke-dashoffset .4s ease, stroke .3s ease"/>
+  `
+}
+window.renderConfidenceRing = renderConfidenceRing
+
+
   function openExpand(key) {
     const cfg = SIGNALS[key];
     if (!cfg) return;
@@ -3436,8 +3780,22 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
     const chips = card ? card.querySelectorAll('[data-role="chips"] .sig-chip') : [];
     const listEl = document.getElementById('card-expand-incidents-list');
     listEl.innerHTML = chips.length
-      ? Array.from(chips).map(c => `<div class="ce-incident-row">${c.textContent}</div>`).join('')
-      : `<div class="ce-incident-row">No recent events recorded for this signal.</div>`;
+      ? Array.from(chips).map(c => {
+          const sev = c.dataset.severity || 'LOW'
+          const sevClass = sev === 'HIGH' ? 'danger' : sev === 'MEDIUM' ? 'warn' : 'ok'
+          const conf = c.dataset.confidence ? Math.round(parseFloat(c.dataset.confidence) * 100) : null
+          return `
+            <div class="ce-incident-row ce-incident-card">
+              <div class="ce-incident-head">
+                <span class="ce-incident-sev ce-incident-sev-${sevClass}">${sev}</span>
+                <span class="ce-incident-time">${c.dataset.time || ''}</span>
+              </div>
+              <div class="ce-incident-explanation">${c.dataset.explanation || ''}</div>
+              ${conf !== null ? `<div class="ce-incident-confidence">Confidence: ${conf}%</div>` : ''}
+              ${c.dataset.snapshot ? `<img class="ce-incident-snapshot" src="${c.dataset.snapshot}">` : ''}
+            </div>`;
+        }).join('')
+: `<div class="ce-incident-row">Clear for this signal — no events yet.</div>`;
 
     document.getElementById('card-expand-modal').classList.add('open');
     (function loop() {
@@ -3446,11 +3804,27 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
       expandRAF = requestAnimationFrame(loop);
     })();
   }
+  function trimList(list, max, fromStart) {
+  if (!list) return
+  while (list.children.length > max) {
+    const victim = fromStart ? list.firstElementChild : list.lastElementChild
+    if (!victim || victim.classList.contains('open') || victim.classList.contains('active')) break
+    list.removeChild(victim)
+  }
+}
+
+setInterval(() => {
+  trimList(document.getElementById('incidents-list'), 50, false) // newest prepended → oldest at end
+  trimList(document.getElementById('flags-list'), 50, true)      // newest appended → oldest at start
+}, 30000)
 
   function closeExpand() {
     activeExpandKey = null;
-    if (expandRAF) cancelAnimationFrame(expandRAF);
+    if (expandRAF) { cancelAnimationFrame(expandRAF); expandRAF = null; }
     document.getElementById('card-expand-modal').classList.remove('open');
+    requestAnimationFrame(() => {
+      if (typeof drawRiskTimeline === 'function') drawRiskTimeline();
+    });
   }
 
   document.querySelectorAll('.sig-expand-btn[data-expand]').forEach(btn => {
@@ -3506,9 +3880,9 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
 (function () {
   'use strict';
 
-  const TIMELINE_WINDOW = 200;
-  const timelineState = [];
-  const markerState = [];
+  // const TIMELINE_WINDOW = 200;
+  // const timelineState = [];
+  // const markerState = [];
   const flagStore = new Map();
 
   const analyticsBtn = document.getElementById('advanced-analytics-btn');
@@ -3517,14 +3891,14 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
   const analyticsBack = document.getElementById('advanced-analytics-back');
   const incidentModal = document.getElementById('incident-modal');
   const incidentClose = document.getElementById('incident-modal-close');
-  const markerLayer = document.createElement('div');
-  markerLayer.className = 'timeline-markers';
-  markerLayer.id = 'risk-timeline-markers';
+  // const markerLayer = document.createElement('div');
+  // markerLayer.className = 'timeline-markers';
+  // markerLayer.id = 'risk-timeline-markers';
 
-  const timelineCard = document.querySelector('.risk-timeline-card');
-  if (timelineCard && !document.getElementById('risk-timeline-markers')) {
-    timelineCard.appendChild(markerLayer);
-  }
+  // const timelineCard = document.querySelector('.risk-timeline-card');
+  // if (timelineCard && !document.getElementById('risk-timeline-markers')) {
+  //   timelineCard.appendChild(markerLayer);
+  // }
 
   function openModal(modal) {
     if (!modal) return;
@@ -3535,17 +3909,24 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
     if (!modal) return;
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
+    // Force timeline canvas to re-measure and redraw — closing a fixed/fullscreen
+    // modal can leave the canvas with stale zero dimensions from its last paint.
+    requestAnimationFrame(() => {
+      if (typeof drawRiskTimeline === 'function') drawRiskTimeline();
+    });
   }
 
-  function getSeverityBucket(flagEvent, msg) {
-    const severity = String(msg?.severity || flagEvent?.severity || '').toUpperCase();
-    const type = String(flagEvent?.flagType || msg?.flagType || msg?.name || msg?.type || '').toUpperCase();
-    if (severity === 'HIGH' || severity === 'CRITICAL') return 'critical';
-    if (type.includes('DEVICE')) return 'device';
-    if (type.includes('PRESENCE') || type.includes('PERSON')) return 'presence';
-    if (type.includes('BEHAVIOR')) return 'behavioral';
-    return 'unknown';
-  }
+ function getSeverityBucket(flagEvent, msg) {
+  const severity = String(msg?.severity || flagEvent?.severity || '').toUpperCase();
+  const type = String(flagEvent?.flagType || msg?.flagType || msg?.name || msg?.type || '').toUpperCase();
+  if (severity === 'HIGH' || severity === 'CRITICAL') return 'critical';
+  if (type.includes('DEVICE') || type.includes('PHONE')) return 'device';
+  if (type.includes('GAZE') || type.includes('BEHAVIOR')) return 'behavioral';
+  if (type.includes('PRESENCE') || type.includes('PERSON')) return 'presence';
+  if (severity === 'MEDIUM') return 'device';
+  if (severity === 'LOW') return 'behavioral';
+  return 'unknown';
+}
 
   function getBeliefFromText(id) {
     const el = document.getElementById(id);
@@ -3554,37 +3935,65 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
     return Number.isFinite(n) ? n : 0;
   }
 
+// Mirrors SCORE_INTERVAL_MS in risk-engine.js — update both if that value changes.
+  const SCORE_WINDOW_SECONDS = 5;
+
   function syncScoreExplainer() {
     const riskEl = document.getElementById('risk-display');
     const weighted = document.getElementById('score-weighted-risk');
-    if (weighted && riskEl) weighted.textContent = riskEl.textContent || '0';
+    const liveRisk = typeof window._getRisk === 'function' ? Math.round(window._getRisk()) : null;
+    const riskValue = liveRisk != null ? liveRisk : Number(riskEl ? riskEl.textContent : 0) || 0;
+    if (weighted) weighted.textContent = String(riskValue);
 
-    const values = [
-      ['belief-person-val', 'score-person'],
-      ['belief-multi-val', 'score-multi'],
-      ['belief-phone-val', 'score-phone'],
-      ['belief-device-val', 'score-device'],
-      ['belief-gaze-val', 'score-gaze']
+    // Pull straight from the risk engine's live counters for this sampling
+    // window, rather than re-deriving frame counts from rendered % text.
+const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapshot() : (typeof window._signals === 'function' ? window._signals() : {});
+    const total = signals.framesAnalyzed || 0;
+
+    const rows = [
+      ['score-person', signals.faceAbsentCount],
+      ['score-multi',  signals.multipleFacesCount],
+      ['score-phone',  signals.phoneDetectedCount],
+      ['score-device', signals.deviceDetectedCount],
+      ['score-gaze',   signals.gazeAwayCount]
     ];
 
-    values.forEach(([src, dst]) => {
-      const pct = getBeliefFromText(src);
-      const count = Math.round((pct / 100) * TIMELINE_WINDOW);
-      const el = document.getElementById(dst);
-      if (el) el.textContent = `${count}/${TIMELINE_WINDOW} frames · ${Math.round(pct)}%`;
+    const absentRatio  = total > 0 ? (signals.faceAbsentCount    || 0) / total : 0;
+    const multiCount   = signals.multipleFacesCount  || 0;
+    const phoneRatio   = total > 0 ? (signals.phoneDetectedCount  || 0) / total : 0;
+    const deviceRatio  = total > 0 ? (signals.deviceDetectedCount || 0) / total : 0;
+    const gazeRatio    = total > 0 ? (signals.gazeAwayCount       || 0) / total : 0;
+
+    const pts = {
+      'score-person': absentRatio > 0.5 ? 40 : absentRatio > 0.2 ? 20 : 0,
+      'score-multi':  multiCount  > 2   ? 35 : multiCount  > 0   ? 10 : 0,
+      'score-phone':  phoneRatio  > 0.3 ? 40 : phoneRatio  > 0.1 ? 20 : 0,
+      'score-device': deviceRatio > 0.3 ? 35 : deviceRatio > 0.1 ? 15 : 0,
+      'score-gaze':   gazeRatio   > 0.4 ? 40 : gazeRatio   > 0.2 ? 20 : 0,
+    };
+
+    rows.forEach(([id, raw]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const count = Math.round(raw || 0);
+      const pct   = total > 0 ? Math.round((count / total) * 100) : 0;
+      const contribution = pts[id] || 0;
+      el.textContent = contribution > 0
+        ? `${count}/${total} frames · ${pct}% → +${contribution} pts`
+        : `${count}/${total} frames · ${pct}% → no contribution`;
     });
 
     const frames = document.getElementById('frames-analyzed');
-    if (frames) frames.textContent = String(TIMELINE_WINDOW);
+    if (frames) frames.textContent = String(total);
 
-    const riskStatus = document.getElementById('risk-status-sub');
-    const explainer = document.getElementById('score-explainer');
-    if (riskEl && explainer && !explainer.open && (riskEl.textContent || '0') !== '0') {
-      // keep collapsed by default; no action needed
-    }
-    if (riskStatus) {
-      riskStatus.style.transition = 'color .25s ease, transform .25s ease';
-      riskStatus.style.transform = 'translateY(0)';
+    const windowSecondsEl = document.getElementById('window-seconds');
+    if (windowSecondsEl) windowSecondsEl.textContent = String(SCORE_WINDOW_SECONDS);
+
+    const note = document.getElementById('score-explainer-note');
+    if (note) {
+      if (riskValue >= 60) note.textContent = 'Risk is climbing — one or more signals are active and accumulating.';
+      else if (riskValue > 0) note.textContent = 'Risk is decaying back down because no signal is currently active.';
+      else note.textContent = 'Score is steady — no active signals.';
     }
   }
 
@@ -3609,69 +4018,70 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
     requestAnimationFrame(frame);
   }
 
-  function renderMarkers() {
-    if (!markerLayer) return;
-    const rect = markerLayer.getBoundingClientRect();
-    const canvas = document.getElementById('risk-timeline');
-    if (!canvas) return;
+  // function renderMarkers() {
+  //   if (!markerLayer) return;
+  //   const rect = markerLayer.getBoundingClientRect();
+  //   const canvas = document.getElementById('risk-timeline');
+  //   if (!canvas) return;
 
-    markerLayer.querySelectorAll('.timeline-marker').forEach(n => n.remove());
+  //   markerLayer.querySelectorAll('.timeline-marker').forEach(n => n.remove());
 
-    const count = Math.max(timelineState.length, 1);
-    const width = rect.width || canvas.clientWidth || 1;
-    const height = rect.height || canvas.clientHeight || 1;
+  //   const count = Math.max(timelineState.length, 1);
+  //   const width = rect.width || canvas.clientWidth || 1;
+  //   const height = rect.height || canvas.clientHeight || 1;
 
-    markerState.forEach((marker, idx) => {
-      const markerEl = document.createElement('button');
-      markerEl.type = 'button';
-      markerEl.className = 'timeline-marker';
-      markerEl.dataset.id = marker.id;
-      markerEl.dataset.severity = marker.bucket;
-      markerEl.title = '';
-      markerEl.style.left = `${marker.xPct}%`;
-      markerEl.style.top = `${marker.yPct}%`;
-      markerEl.style.color = `var(--${marker.bucket === 'unknown' ? 'text-sub' : marker.bucket})`;
+  //   markerState.forEach((marker, idx) => {
+  //     const markerEl = document.createElement('button');
+  //     markerEl.type = 'button';
+  //     markerEl.className = 'timeline-marker';
+  //     markerEl.dataset.id = marker.id;
+  //     markerEl.dataset.severity = marker.bucket;
+  //     markerEl.textContent = '📷';
+  //     markerEl.title = '';
+  //     markerEl.style.left = `${marker.xPct}%`;
+  //     markerEl.style.top = `${marker.yPct}%`;
+  //     markerEl.style.color = `var(--${marker.bucket === 'unknown' ? 'text-sub' : marker.bucket})`;
 
-      markerEl.addEventListener('mouseenter', (e) => {
-        showMarkerTooltip(marker, e);
-      });
-      markerEl.addEventListener('mouseleave', hideMarkerTooltip);
-      markerEl.addEventListener('click', (e) => {
-        e.preventDefault();
-        selectMarker(marker.id);
-        openIncident(marker.id);
-      });
-      markerLayer.appendChild(markerEl);
-    });
-  }
+  //     markerEl.addEventListener('mouseenter', (e) => {
+  //       showMarkerTooltip(marker, e);
+  //     });
+  //     markerEl.addEventListener('mouseleave', hideMarkerTooltip);
+  //     markerEl.addEventListener('click', (e) => {
+  //       e.preventDefault();
+  //       selectMarker(marker.id);
+  //       openIncident(marker.id);
+  //     });
+  //     markerLayer.appendChild(markerEl);
+  //   });
+  // }
 
-  function showMarkerTooltip(marker, event) {
-    const tooltip = document.getElementById('timeline-tooltip');
-    if (!tooltip) return;
-    tooltip.innerHTML = `
-      <div class="tt-title">${marker.type || 'Incident'}</div>
-      <div class="tt-row"><span>Time</span><span>${marker.time || '—'}</span></div>
-      <div class="tt-row"><span>Severity</span><span>${marker.severity || '—'}</span></div>
-      <div class="tt-row"><span>Belief</span><span>${marker.belief || '—'}</span></div>
-    `;
-    tooltip.style.display = 'block';
-    const parentRect = tooltip.parentElement.getBoundingClientRect();
-    const x = event.clientX - parentRect.left;
-    const y = event.clientY - parentRect.top;
-    tooltip.style.left = `${x}px`;
-    tooltip.style.top = `${y}px`;
-  }
+  // function showMarkerTooltip(marker, event) {
+  //   const tooltip = document.getElementById('timeline-tooltip');
+  //   if (!tooltip) return;
+  //   tooltip.innerHTML = `
+  //     <div class="tt-title">${marker.type || 'Incident'}</div>
+  //     <div class="tt-row"><span>Time</span><span>${marker.time || '—'}</span></div>
+  //     <div class="tt-row"><span>Severity</span><span>${marker.severity || '—'}</span></div>
+  //     <div class="tt-row"><span>Belief</span><span>${marker.belief || '—'}</span></div>
+  //   `;
+  //   tooltip.style.display = 'block';
+  //   const parentRect = tooltip.parentElement.getBoundingClientRect();
+  //   const x = event.clientX - parentRect.left;
+  //   const y = event.clientY - parentRect.top;
+  //   tooltip.style.left = `${x}px`;
+  //   tooltip.style.top = `${y}px`;
+  // }
 
-  function hideMarkerTooltip() {
-    const tooltip = document.getElementById('timeline-tooltip');
-    if (tooltip) tooltip.style.display = 'none';
-  }
+  // function hideMarkerTooltip() {
+  //   const tooltip = document.getElementById('timeline-tooltip');
+  //   if (tooltip) tooltip.style.display = 'none';
+  // }
 
-  function selectMarker(id) {
-    markerLayer.querySelectorAll('.timeline-marker').forEach(m => {
-      m.classList.toggle('selected', m.dataset.id === String(id));
-    });
-  }
+  // function selectMarker(id) {
+  //   markerLayer.querySelectorAll('.timeline-marker').forEach(m => {
+  //     m.classList.toggle('selected', m.dataset.id === String(id));
+  //   });
+  // }
 
   function cloneProofToCanvas(source, target) {
     if (!source || !target) return false;
@@ -3767,6 +4177,55 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
 
     openModal(modal);
   }
+      window.openIncident = openIncident;
+
+      window.openIncident = openIncident;
+
+  window.openIncidentData = function(data) {
+    const modal = incidentModal;
+    if (!data || !modal) return;
+
+    document.getElementById('incident-modal-title').textContent = data.flagType || data.type || 'Incident';
+    document.getElementById('incident-modal-sub').textContent = data.description || data.startTime || data.time || 'Selected timeline marker';
+
+    const typeEl   = document.getElementById('incident-type');
+    const sevEl    = document.getElementById('incident-severity');
+    const timeEl   = document.getElementById('incident-time');
+    const beliefEl = document.getElementById('incident-belief');
+    const descEl   = document.getElementById('incident-description');
+    const pill     = document.getElementById('incident-modal-severity');
+
+    if (typeEl)   typeEl.textContent   = data.flagType || data.type || '—';
+    if (sevEl)    sevEl.textContent    = data.severity || '—';
+    if (timeEl)   timeEl.textContent   = data.startTime || data.time || '—';
+    if (beliefEl) beliefEl.textContent = typeof data.belief === 'number' ? data.belief.toFixed(2) : (data.belief || '—');
+    if (descEl)   descEl.textContent   = data.description || '—';
+
+    const bucket = getSeverityBucket(data, data);
+    if (pill) {
+      pill.textContent = (data.severity || bucket).toUpperCase();
+      pill.dataset.severity = bucket;
+    }
+
+    fillSignals(data.contributingSignals || data.signals || data.flagType || data.type);
+
+    const id = String(data.id || data.flagId || '');
+    const target = document.getElementById('incident-proof-canvas');
+    const source = id ? getProofCanvasFromMsg(id) : null;
+    if (target && source) {
+      target.width = source.width;
+      target.height = source.height;
+      const ctx = target.getContext('2d');
+      ctx.clearRect(0, 0, target.width, target.height);
+      ctx.drawImage(source, 0, 0);
+    } else if (target) {
+      target.width = 0;
+      target.height = 0;
+    }
+
+    openModal(modal);
+  };
+
 
   function updateMarkerState(score, flagEvent) {
     const index = timelineState.length;
@@ -3776,6 +4235,13 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
 
     if (flagEvent) {
       const id = String(flagEvent.id || flagEvent.flagId || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+      const PAD_TOP = 18, PAD_BOTTOM = 10, PAD_LEFT = 8, PAD_RIGHT = 8;
+      // Mirror drawRiskTimeline's xOf/yOf but expressed as % of canvas dimensions.
+      // _riskBuffer is capped at TIMELINE_CAPACITY; the newest entry is always the last slot.
+      const bufLen = Math.min(timelineState.length, 40); // TIMELINE_CAPACITY = 40
+      const slotIndex = bufLen - 1; // this event lands in the last (rightmost) filled slot
+      const xRaw = PAD_LEFT + (slotIndex / (40 - 1)) * (100 - PAD_LEFT - PAD_RIGHT);
+      const yRaw = PAD_TOP + (1 - normalized / 100) * (100 - PAD_TOP - PAD_BOTTOM);
       const marker = {
         id,
         type: flagEvent.flagType || flagEvent.type || flagEvent.name || 'Incident',
@@ -3783,19 +4249,27 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
         severity: String(flagEvent.severity || 'unknown').toUpperCase(),
         belief: typeof flagEvent.belief === 'number' ? `${Math.round(flagEvent.belief * 100)}%` : (flagEvent.belief || '—'),
         bucket: getSeverityBucket(flagEvent, flagEvent),
-        xPct: timelineState.length <= 1 ? 2 : (timelineState.length - 1) / (TIMELINE_WINDOW - 1) * 100,
-        yPct: 100 - normalized,
+        xPct: xRaw,
+        yPct: yRaw,
         msg: flagEvent
       };
       markerState.push(marker);
+      trimMarkerState();
       flagStore.set(id, flagEvent);
       setTimeout(renderMarkers, 0);
     } else {
-      // keep markers locked to a rolling window
+      // Each tick = one new buffer entry. Older entries shift left by one slot-width.
+      const slotWidth = (100 - 8 - 8) / (40 - 1); // chartW% / (TIMELINE_CAPACITY - 1)
       markerState.forEach(marker => {
-        marker.xPct = Math.max(2, marker.xPct - (100 / TIMELINE_WINDOW));
+        marker.xPct = Math.max(8, marker.xPct - slotWidth); // clamp to PAD_LEFT
       });
     }
+    function trimMarkerState() {
+  while (markerState.length > TIMELINE_WINDOW) {
+    const old = markerState.shift()
+    flagStore.delete(old.id)
+  }
+}
 
     renderMarkers();
   }
@@ -3830,7 +4304,6 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
     const originalUpdateRiskTimeline = window.updateRiskTimeline;
     window.updateRiskTimeline = function(score, flagEvent) {
       const result = originalUpdateRiskTimeline(score, flagEvent);
-      updateMarkerState(score, flagEvent || null);
       syncScoreExplainer();
       return result;
     };
@@ -3891,7 +4364,7 @@ document.getElementById('modal-escalate-btn').addEventListener('click', () => {
   const boot = () => {
     syncFlagsFromDOM();
     syncScoreExplainer();
-    renderMarkers();
+    if (typeof renderMarkers === 'function') renderMarkers();
   };
   if (document.readyState === 'complete' || document.readyState === 'interactive') {
     setTimeout(boot, 0);

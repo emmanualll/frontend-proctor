@@ -406,10 +406,11 @@ self.onmessage = async (e) => {
     return
   }
 
-  if (msg.type !== 'frame') return
+if (msg.type !== 'frame') return
   if (!landmarker) { msg.frame.close(); return }
 
   const result = landmarker.detectForVideo(msg.frame, msg.timestamp)
+  const personBox = msg.personBox ?? null
   msg.frame.close()
 
   const now = Date.now()
@@ -439,6 +440,26 @@ const landmarks = result.faceLandmarks?.[0]
 const faceX = landmarks ? landmarks[4].x : null
 const faceY = landmarks ? landmarks[4].y : null
 
+// If we have a locked person box, reject faces that are clearly outside it.
+// personBox coords are in YOLO model space (0–640); face landmarks are 0–1 normalized.
+// Only apply this check once baseline is established (calibrating phase is fine to skip).
+if (personBox && landmarks && !calibrating) {
+  const faceCx = faceX  // already 0–1
+  const faceCy = faceY
+  // Convert personBox to 0–1
+  const pbx1 = personBox.x1 / 640, pbx2 = personBox.x2 / 640
+  const pby1 = personBox.y1 / 640, pby2 = personBox.y2 / 640
+  // Expand box by 20% to allow for detection jitter
+  const pad = 0.20
+  const bw = pbx2 - pbx1, bh = pby2 - pby1
+  const inBox = faceCx >= pbx1 - bw * pad && faceCx <= pbx2 + bw * pad &&
+                faceCy >= pby1 - bh * pad && faceCy <= pby2 + bh * pad
+  if (!inBox) {
+    // Face detected but it's not our locked person — ignore this frame
+    return
+  }
+}
+
   // calibration phase
   if (calibrating) {
     const done = addCalibrationFrame(pitch, yaw, roll)
@@ -464,7 +485,7 @@ const now2 = Date.now()
     const headDeviation = computeDeviation(pitch, yaw, roll, null)
     if (headDeviation < SOFT_THRESHOLD) {
       eyeCalibFrames.push({ x: eyeGaze.x, y: eyeGaze.y })
-      if (eyeCalibFrames.length >= 50) {
+      if (eyeCalibFrames.length >= 20) {
         eyeBaseline = {
           x: median(eyeCalibFrames.map(f => f.x)),
           y: median(eyeCalibFrames.map(f => f.y))
@@ -485,6 +506,8 @@ const now2 = Date.now()
   updateState(deviation, true, now)
   trackOscillation(pitch, yaw)
   checkEyeAlerts(calibratedEyeGaze, now2)
+  const dYaw = baseline ? yaw - baseline.yaw : 0
+  const dPitch = baseline ? pitch - baseline.pitch : 0
 
   self.postMessage({
     type: 'gaze',
@@ -501,7 +524,9 @@ const now2 = Date.now()
     eyeX: calibratedEyeGaze ? Math.round(calibratedEyeGaze.x * 100) / 100 : null,
 eyeY: calibratedEyeGaze ? Math.round(calibratedEyeGaze.y * 100) / 100 : null,
     faceX,
-    faceY
+    faceY,
+    dYaw: Math.round(dYaw),
+    dPitch: Math.round(dPitch)
   })
 }
 
