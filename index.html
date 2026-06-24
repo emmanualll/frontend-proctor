@@ -784,8 +784,100 @@ body {
   font-family: var(--font-mono); font-size: 10px; font-weight: 700;
   letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-sub);
   flex-shrink: 0;
+  cursor: move;
+  user-select: none;
 }
 .flags-panel-head i { color: var(--accent-2); font-size: 13px; }
+.flags-panel-head .drag-grip { margin-left: auto; color: var(--text-muted); font-size: 14px; }
+
+/* ── Incident history sidebar (separate panel, docked under Active Flags) ── */
+.history-sidebar {
+  position: fixed;
+  top: 70px; right: 312px;
+  width: 280px;
+  max-height: calc(100vh - 100px);
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+  z-index: 50;
+  overflow: hidden;
+}
+.history-sidebar-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-sub);
+  flex-shrink: 0;
+  cursor: move;
+  user-select: none;
+}
+.history-sidebar-head i { color: var(--accent-2); font-size: 13px; }
+.history-sidebar-head .drag-grip { color: var(--text-muted); font-size: 14px; }
+.history-sidebar-count {
+  font-family: var(--font-mono); font-size: 10px; color: var(--text-muted);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px;
+  padding: 2px 7px; text-transform: none; letter-spacing: 0;
+}
+.history-sidebar-list {
+  list-style: none; margin: 0; padding: 8px;
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.history-sidebar-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; color: var(--text-muted); font-size: 10.5px; padding: 22px 12px; font-family: var(--font-mono);
+}
+.history-sidebar-empty i { font-size: 17px; opacity: 0.35; color: var(--ok); }
+.history-sidebar-item {
+  display: flex; align-items: center; gap: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  background: var(--surface-2);
+  padding: 6px 8px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  transition: background 0.15s ease;
+}
+.history-sidebar-item:hover { background: var(--border); }
+.history-sidebar-item .hs-icon {
+  flex-shrink: 0; width: 26px; height: 26px; border-radius: 7px;
+  display: flex; align-items: center; justify-content: center; font-size: 13px;
+}
+.history-sidebar-item .hs-body { flex: 1; min-width: 0; }
+.history-sidebar-item .hs-type { font-size: 10.5px; font-weight: 700; font-family: var(--font-mono); letter-spacing: 0.03em; }
+.history-sidebar-item .hs-time { font-family: var(--font-mono); font-size: 9.5px; color: var(--text-muted); margin-top: 2px; }
+.history-sidebar-item .hs-badge {
+  flex-shrink: 0; font-size: 8.5px; font-family: var(--font-mono); font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 6px; border-radius: 999px;
+}
+.history-sidebar-item .hs-badge.open { background: var(--danger-bg); color: var(--danger-fg); }
+.history-sidebar-item .hs-badge.closed { background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border); }
+
+.history-viewer-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 200;
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+.history-viewer-backdrop.open { display: flex; }
+.history-viewer {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  max-width: 480px; width: 100%; padding: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+}
+.history-viewer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.history-viewer-title { font-size: 13px; font-weight: 700; }
+.history-viewer-close { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 16px; }
+.history-viewer-img { width: 100%; border-radius: var(--radius-md); border: 1px solid var(--border); background: #000; display: block; }
+.history-viewer-desc { font-size: 11.5px; color: var(--text-sub); margin-top: 10px; line-height: 1.5; }
+.history-viewer-meta { font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 6px; }
+@media (max-width: 980px) {
+  .history-sidebar { display: none; }
+}
 
 .flags-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 
@@ -1739,15 +1831,48 @@ body {
 <!-- ═══════ FLOATING ACTIVE FLAGS PANEL ═══════ -->
 <div class="flags-panel" id="flags-section">
 <div class="flags-resize-handle" id="flags-resize-handle"></div>
-<div class="flags-panel-head">
+<div class="flags-panel-head" id="flags-panel-drag-handle">
 <i aria-hidden="true" class="ti ti-flag-3"></i>
 <span>Active Flags</span>
+<i aria-hidden="true" class="ti ti-grip-horizontal drag-grip"></i>
 </div>
 <div class="flags-list" id="flags-list">
 <div class="flags-empty" id="flags-empty">
 <i aria-hidden="true" class="ti ti-shield-check"></i>
       No active flags
     </div>
+</div>
+</div>
+<!-- ═══════ INCIDENT HISTORY SIDEBAR ═══════ -->
+<aside class="history-sidebar" id="history-sidebar">
+<div class="history-sidebar-head" id="history-sidebar-drag-handle">
+<span><i aria-hidden="true" class="ti ti-history"></i> Incident History</span>
+<span class="history-sidebar-count" id="history-sidebar-count">0</span>
+<i aria-hidden="true" class="ti ti-grip-horizontal drag-grip"></i>
+</div>
+<ul class="history-sidebar-list" id="history-sidebar-list">
+<li class="history-sidebar-empty" id="history-sidebar-empty">
+<i aria-hidden="true" class="ti ti-clock"></i>
+No incidents yet
+</li>
+</ul>
+</aside>
+
+</div><section class="timeline-stage"><div class="risk-timeline-card">
+<span class="timeline-label">Live Risk Timeline</span>
+<canvas id="risk-timeline"></canvas>
+<div class="timeline-tooltip" id="timeline-tooltip"></div>
+</div></section>
+<!-- /.app#main-layout -->
+<div class="history-viewer-backdrop" id="history-viewer-backdrop">
+<div class="history-viewer">
+<div class="history-viewer-head">
+<span class="history-viewer-title" id="history-viewer-title">Incident</span>
+<button aria-label="Close" class="history-viewer-close" id="history-viewer-close">✕</button>
+</div>
+<img alt="Incident snapshot" class="history-viewer-img" id="history-viewer-img"/>
+<div class="history-viewer-desc" id="history-viewer-desc"></div>
+<div class="history-viewer-meta" id="history-viewer-meta"></div>
 </div>
 </div><div aria-hidden="true" class="analytics-modal" id="advanced-analytics-modal">
 <div aria-labelledby="advanced-analytics-title" aria-modal="true" class="analytics-modal-inner" role="dialog">
@@ -2592,7 +2717,6 @@ const sigKey = SIGNAL_KEY_MAP[msg.category] || SIGNAL_KEY_MAP[msg.flagType]
     </div>
     <span class="flag-desc">${msg.description}</span>
     <span class="flag-time">${msg.startTime}</span>
-    ${msg.proof ? '<canvas class="flag-proof" title="Click to expand"></canvas>' : ''}
     ${msg.proof ? `
     <div class="flag-actions">
       <button class="flag-btn-escalate">↑ Escalate</button>
@@ -2601,22 +2725,7 @@ const sigKey = SIGNAL_KEY_MAP[msg.category] || SIGNAL_KEY_MAP[msg.flagType]
   `
 
   if (msg.proof) {
-    const canvas = item.querySelector('.flag-proof')
-    canvas.width = msg.proof.width
-    canvas.height = msg.proof.height
-    const ctx = canvas.getContext('2d')
-    ctx.drawImage(msg.proof, 0, 0)
     msg.proof.close()
-
-    canvas.addEventListener('click', () => {
-      const modal = document.getElementById('proof-modal')
-      const modalCanvas = document.getElementById('modal-canvas')
-      modalCanvas.width = canvas.width
-      modalCanvas.height = canvas.height
-      const mCtx = modalCanvas.getContext('2d')
-      mCtx.drawImage(canvas, 0, 0)
-      modal.style.display = 'flex'
-    })
 
     item.querySelector('.flag-btn-escalate').addEventListener('click', () => {
       const list = document.getElementById("incidents-list")
@@ -2761,6 +2870,10 @@ function getFlagColors(severityOrType) {
       proofWrap.appendChild(label);
       proofWrap.appendChild(beliefChip);
       card.appendChild(proofWrap);
+
+      addToHistorySidebar(msg, canvas.toDataURL('image/jpeg', 0.82));
+    } else {
+      addToHistorySidebar(msg, null);
     }
 
     return card;
@@ -2794,6 +2907,7 @@ function getFlagColors(severityOrType) {
         if (label) label.textContent = "best frame";
         const chip = existingProof.querySelector(".belief-chip");
         if (chip) chip.textContent = `belief ${msg.belief.toFixed(2)}`;
+        closeInHistorySidebar(msg, existingCanvas ? existingCanvas.toDataURL('image/jpeg', 0.82) : null);
       } else {
         const proofWrap = document.createElement("div");
         proofWrap.className = "incident-proof";
@@ -2809,10 +2923,94 @@ function getFlagColors(severityOrType) {
         proofWrap.appendChild(label);
         proofWrap.appendChild(chip);
         card.appendChild(proofWrap);
+        closeInHistorySidebar(msg, canvas.toDataURL('image/jpeg', 0.82));
       }
+    } else {
+      closeInHistorySidebar(msg, null);
     }
   }
   window.closeIncidentCard = closeIncidentCard
+
+  // ─── Incident history sidebar ───────────────────────────────
+  const historyStore = new Map() // id -> { id, flagType, emoji, severity, description, startTime, closedTime, snapshotUrl }
+
+  function renderHistorySidebar() {
+    const list = document.getElementById('history-sidebar-list')
+    const countEl = document.getElementById('history-sidebar-count')
+    if (!list) return
+    countEl.textContent = historyStore.size
+
+    if (historyStore.size === 0) {
+      list.innerHTML = `<li class="history-sidebar-empty" id="history-sidebar-empty"><i aria-hidden="true" class="ti ti-clock"></i>No incidents yet</li>`
+      return
+    }
+
+    const entries = [...historyStore.values()].sort((a, b) => b.id - a.id)
+    list.innerHTML = ''
+    for (const entry of entries) {
+      const colors = getFlagColors(entry.flagType)
+      const li = document.createElement('li')
+      li.className = 'history-sidebar-item'
+      li.innerHTML = `
+        <span class="hs-icon" style="background:${colors.bg}; color:${colors.fg};">${entry.emoji || '⚠️'}</span>
+        <span class="hs-body">
+          <div class="hs-type">${entry.flagType || 'Incident'}</div>
+          <div class="hs-time">${entry.startTime || ''}</div>
+        </span>
+        <span class="hs-badge ${entry.closedTime ? 'closed' : 'open'}">${entry.closedTime ? 'closed' : 'active'}</span>
+      `
+      li.addEventListener('click', () => openHistoryViewer(entry))
+      list.appendChild(li)
+    }
+  }
+
+  function openHistoryViewer(entry) {
+    const backdrop = document.getElementById('history-viewer-backdrop')
+    document.getElementById('history-viewer-title').textContent = entry.flagType || 'Incident'
+    const img = document.getElementById('history-viewer-img')
+    if (entry.snapshotUrl) {
+      img.src = entry.snapshotUrl
+      img.style.display = ''
+    } else {
+      img.removeAttribute('src')
+      img.style.display = 'none'
+    }
+    document.getElementById('history-viewer-desc').textContent = entry.description || ''
+    document.getElementById('history-viewer-meta').textContent =
+      entry.closedTime ? `${entry.startTime} — ${entry.closedTime}` : `Started ${entry.startTime}`
+    backdrop.classList.add('open')
+  }
+
+  document.getElementById('history-viewer-close').addEventListener('click', () => {
+    document.getElementById('history-viewer-backdrop').classList.remove('open')
+  })
+  document.getElementById('history-viewer-backdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'history-viewer-backdrop') e.currentTarget.classList.remove('open')
+  })
+
+  function addToHistorySidebar(msg, snapshotUrl) {
+    historyStore.set(msg.id, {
+      id: msg.id,
+      flagType: msg.flagType,
+      emoji: msg.emoji,
+      severity: msg.severity,
+      description: msg.description,
+      startTime: msg.startTime || realTime(),
+      closedTime: null,
+      snapshotUrl
+    })
+    renderHistorySidebar()
+  }
+
+  function closeInHistorySidebar(msg, snapshotUrl) {
+    const entry = historyStore.get(msg.id)
+    if (!entry) return
+    entry.closedTime = realTime()
+    if (snapshotUrl) entry.snapshotUrl = snapshotUrl
+    renderHistorySidebar()
+  }
+  window.addToHistorySidebar = addToHistorySidebar
+
 
 
   const motionWorker = new Worker('./motion-worker.js')
@@ -2838,7 +3036,6 @@ gazeWorker.onmessage = (e) => {
 }
 
   if (msg.type !== 'gaze') return
-if (!_eyeTrackingOn) return
 
 if (msg.state === 'calibrating') {
     window.showCalibrationNotice(true, `Look straight at the camera... ${msg.calibrationProgress}%`)
@@ -2947,6 +3144,54 @@ let showGazeDebug = false
     if (app) app.style.paddingBottom = (newH + 32) + 'px'
   })
 })()
+
+// ─── Make a floating panel draggable by its header ───────────────
+// Converts the panel from its CSS-anchored position (e.g. right/bottom)
+// to an explicit left/top position on first drag, then lets it be
+// repositioned anywhere within the viewport. Position is kept in memory
+// only for this session (resets on reload).
+function makePanelDraggable(panelEl, handleEl) {
+  if (!panelEl || !handleEl) return
+  let startX = 0, startY = 0, startLeft = 0, startTop = 0, dragging = false
+
+  handleEl.addEventListener('pointerdown', (e) => {
+    // Don't hijack drags that start on the flags resize handle or any button/control
+    if (e.target.closest('.flags-resize-handle, button, a')) return
+    dragging = true
+    const rect = panelEl.getBoundingClientRect()
+    startLeft = rect.left
+    startTop = rect.top
+    startX = e.clientX
+    startY = e.clientY
+    // Lock in explicit left/top, drop right/bottom anchoring so it can move freely
+    panelEl.style.left = startLeft + 'px'
+    panelEl.style.top = startTop + 'px'
+    panelEl.style.right = 'auto'
+    panelEl.style.bottom = 'auto'
+    handleEl.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  })
+
+  handleEl.addEventListener('pointermove', (e) => {
+    if (!dragging || !handleEl.hasPointerCapture(e.pointerId)) return
+    const rect = panelEl.getBoundingClientRect()
+    let newLeft = startLeft + (e.clientX - startX)
+    let newTop  = startTop + (e.clientY - startY)
+    // Clamp so the panel stays reachable within the viewport
+    newLeft = Math.min(Math.max(newLeft, 0), window.innerWidth - rect.width)
+    newTop  = Math.min(Math.max(newTop, 0), window.innerHeight - rect.height)
+    panelEl.style.left = newLeft + 'px'
+    panelEl.style.top = newTop + 'px'
+  })
+
+  handleEl.addEventListener('pointerup', (e) => {
+    dragging = false
+    if (handleEl.hasPointerCapture(e.pointerId)) handleEl.releasePointerCapture(e.pointerId)
+  })
+}
+
+makePanelDraggable(document.getElementById('flags-section'), document.getElementById('flags-panel-drag-handle'))
+makePanelDraggable(document.getElementById('history-sidebar'), document.getElementById('history-sidebar-drag-handle'))
 
 function toggleGazeDebugPanel() {
   showGazeDebug = !showGazeDebug
@@ -3098,19 +3343,32 @@ let currentMotionData = null
 
 function showMotionToast(data) {
 const stack = document.getElementById('motion-toast-stack')
+
+// Only the most recent motion event should be visible as a toast.
+// Whatever toast is currently showing gets pushed into the history
+// sidebar (not discarded) before the new one is shown.
+const previous = stack.querySelector('.motion-toast')
+if (previous) {
+  archiveMotionToast(previous._motionData)
+  previous.remove()
+}
+
 const toast = document.createElement('div')
 toast.className = `motion-toast${data.isFlash ? ' flash' : ''}`
+toast._motionData = data
 
 const title = '👁️ Background Change Detected'
 const desc = `Change in ${data.activeZones.length > 0 
 ? data.activeZones.map(z => z.name).join(', ') 
 : data.flashZones.map(z => z.name).join(', ')} — ${(data.motionRatio * 100).toFixed(1)}% of background changed${data.isFlash ? ' · brightness spike detected' : ''}`
+data._desc = desc
+data._time = realTime()
 
 toast.innerHTML = `
   <div class="toast-header">
     <span class="toast-icon">${data.isFlash ? '⚡' : '👁️'}</span>
     <span class="toast-title">${title}</span>
-    <span class="toast-time">${realTime()}</span>
+    <span class="toast-time">${data._time}</span>
   </div>
   <div class="toast-desc">${desc}</div>
   <div class="toast-preview">
@@ -3128,6 +3386,7 @@ const previewCanvas = toast.querySelector(`#toast-diff-${data.id}`)
 previewCanvas.width  = data.diffBitmap.width
 previewCanvas.height = data.diffBitmap.height
 previewCanvas.getContext('2d').drawImage(data.diffBitmap, 0, 0)
+data._snapshotUrl = previewCanvas.toDataURL('image/jpeg', 0.82)
 
 // review button
 toast.querySelector('.toast-btn.primary').addEventListener('click', (e) => {
@@ -3138,6 +3397,7 @@ toast.querySelector('.toast-btn.primary').addEventListener('click', (e) => {
 // dismiss button
 toast.querySelector('.toast-btn:not(.primary)').addEventListener('click', (e) => {
   e.stopPropagation()
+  archiveMotionToast(data)
   toast.style.opacity = '0'
   toast.style.transform = 'translateX(20px)'
   toast.style.transition = 'all 0.2s'
@@ -3149,15 +3409,31 @@ toast.addEventListener('click', () => openComparisonModal(data))
 
 stack.appendChild(toast)
 
-// auto dismiss after 30 seconds
+// auto dismiss after 30 seconds (and archive into the sidebar)
 setTimeout(() => {
   if (toast.parentNode) {
+    archiveMotionToast(data)
     toast.style.opacity = '0'
     toast.style.transform = 'translateX(20px)'
     toast.style.transition = 'all 0.3s'
     setTimeout(() => toast.remove(), 300)
   }
 }, 30000)
+}
+
+// Adds a superseded/dismissed/expired motion toast into the incident
+// history sidebar so it isn't lost once it's no longer the active toast.
+function archiveMotionToast(data) {
+  if (!data || data._archived) return
+  data._archived = true
+  window.addToHistorySidebar({
+    id: data.id,
+    flagType: data.isFlash ? 'MOTION ⚡' : 'MOTION',
+    emoji: data.isFlash ? '⚡' : '👁️',
+    severity: 'LOW',
+    description: data._desc || '',
+    startTime: data._time || realTime()
+  }, data._snapshotUrl || null)
 }
 
 function openComparisonModal(data) {
