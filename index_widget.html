@@ -763,18 +763,9 @@ body {
 .proof-label { right: 5px; }
 .belief-chip { left: 5px; }
 
-/* ═══════════════════════════ ACTIVE FLAGS — floating panel ═══════════════════════════ */
+/* ═══════════════════════════ ACTIVE FLAGS — rendered inside widget shell ═══════════════════════════ */
 .flags-panel {
-  position: fixed;
-  top: 70px; right: 16px;
-  width: 280px;
-  max-height: calc(100vh - 100px);
   display: flex; flex-direction: column;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 16px 40px rgba(0,0,0,0.45);
-  z-index: 50;
   overflow: hidden;
 }
 .flags-panel-head {
@@ -784,7 +775,6 @@ body {
   font-family: var(--font-mono); font-size: 10px; font-weight: 700;
   letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-sub);
   flex-shrink: 0;
-  cursor: move;
   user-select: none;
 }
 .flags-panel-head i { color: var(--accent-2); font-size: 13px; }
@@ -794,6 +784,7 @@ body {
 .history-sidebar {
   display: flex; flex-direction: column;
   overflow: hidden;
+  position: relative; /* contains .history-viewer-backdrop to this panel only */
 }
 .history-sidebar-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -851,21 +842,27 @@ body {
 .history-sidebar-item .hs-badge.open { background: var(--danger-bg); color: var(--danger-fg); }
 .history-sidebar-item .hs-badge.closed { background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border); }
 
+/* ── Incident snapshot preview — was a position:fixed full-screen
+   backdrop modal (inset:0 on the viewport), which is why it used to
+   take over the whole screen. It's now nested inside .history-sidebar
+   above and absolutely positioned *within* that panel only. ── */
 .history-viewer-backdrop {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 200;
-  display: none; align-items: center; justify-content: center; padding: 20px;
+  position: absolute; inset: 0;
+  display: none; flex-direction: column; gap: 8px;
+  background: var(--surface);
+  padding: 10px;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity 0.18s ease;
 }
-.history-viewer-backdrop.open { display: flex; }
-.history-viewer {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  max-width: 480px; width: 100%; padding: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.5);
-}
-.history-viewer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-.history-viewer-title { font-size: 13px; font-weight: 700; }
-.history-viewer-close { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 16px; }
-.history-viewer-img { width: 100%; border-radius: var(--radius-md); border: 1px solid var(--border); background: #000; display: block; }
-.history-viewer-desc { font-size: 11.5px; color: var(--text-sub); margin-top: 10px; line-height: 1.5; }
-.history-viewer-meta { font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 6px; }
+.history-viewer-backdrop.open { display: flex; opacity: 1; }
+.history-viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.history-viewer-title { font-size: 12px; font-weight: 700; }
+.history-viewer-close { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 16px; flex-shrink: 0; }
+.history-viewer-img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border-radius: var(--radius-md); border: 1px solid var(--border); background: #000; display: block; }
+.history-viewer-body { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+.history-viewer-desc { font-size: 10.5px; color: var(--text-sub); line-height: 1.4; }
+.history-viewer-meta { font-size: 9.5px; color: var(--text-muted); font-family: var(--font-mono); }
 @media (max-width: 980px) {
   .history-sidebar { display: none; }
 }
@@ -1060,14 +1057,12 @@ body {
 /* ═══════════════════════════ RESPONSIVE ═══════════════════════════ */
 @media (max-width: 1100px) {
   .detection-grid { grid-template-columns: repeat(2, 1fr); }
-  .flags-panel { width: 240px; }
 }
 @media (max-width: 760px) {
   .top-section { flex-direction: column; }
   .camera-card { width: 100%; }
   .detection-grid { grid-template-columns: 1fr; }
   .topbar-center { display: none; }
-  .flags-panel { display: none; }
 }
 </style>
 <script type="importmap">
@@ -1372,75 +1367,6 @@ body {
 @keyframes startupScan { 0% { top: 8%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { top: 92%; opacity: 0; } }
 .startup-text { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-sub); }
 
-  .flags-panel{
-    position:fixed;
-    left:16px;
-    right:16px;
-    bottom:16px;
-    top:auto;
-    width:auto;
-    height:160px;
-    min-height:60px;
-    max-height:60vh;
-    border-radius:24px;
-    z-index:60;
-    display:flex;
-    flex-direction:column;
-    overflow:hidden;
-  }
-  .flags-resize-handle{
-    position:absolute;
-    top:0; left:0; right:0;
-    height:10px;
-    cursor:ns-resize;
-    z-index:10;
-    border-radius:24px 24px 0 0;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-  }
-  .flags-resize-handle::after{
-    content:'';
-    width:32px;
-    height:3px;
-    border-radius:99px;
-    background:var(--border-2);
-  }
-  .flags-resize-handle:hover::after{
-    background:var(--text-muted);
-  }
-  .flags-panel-head{
-    padding:8px 14px;
-    font-size:10px;
-    flex-shrink:0;
-  }
-  .flags-list{
-    display:grid;
-    grid-auto-flow:column;
-    grid-auto-columns:minmax(240px, 300px);
-    gap:10px;
-    overflow-x:auto;
-    overflow-y:hidden;
-    padding:10px 12px;
-    align-items:start;
-    flex:1;
-    min-height:0;
-  }
-  .flags-empty{
-    min-height:120px;
-    grid-column:1 / -1;
-  }
-  .flag-item{
-    min-height:100%;
-    background:var(--surface);
-    border-radius:18px;
-    padding:10px 11px;
-  }
-  .flag-proof{border-radius:10px;}
-  .flag-actions{
-    opacity:1;
-  }
-
   .analytics-modal,.incident-modal{
     display:none;
     position:fixed;
@@ -1616,8 +1542,6 @@ body {
   @media (max-width: 980px){
     .top-section{grid-template-columns:1fr;}
     .incident-modal-grid{grid-template-columns:1fr;}
-    .flags-list{grid-auto-columns:minmax(220px, 1fr);}
-    .flags-panel{max-height:260px;}
   }
 </style>
 </head>
@@ -1845,25 +1769,25 @@ body {
 No incidents yet
 </li>
 </ul>
+<div class="history-viewer-backdrop" id="history-viewer-backdrop">
+<div class="history-viewer-head">
+<span class="history-viewer-title" id="history-viewer-title">Incident</span>
+<button aria-label="Close" class="history-viewer-close" id="history-viewer-close">✕</button>
+</div>
+<img alt="Incident snapshot" class="history-viewer-img" id="history-viewer-img"/>
+<div class="history-viewer-body">
+<span class="history-viewer-desc" id="history-viewer-desc"></span>
+<span class="history-viewer-meta" id="history-viewer-meta"></span>
+</div>
+</div>
 </aside>
-
 </div><section class="timeline-stage"><div class="risk-timeline-card">
 <span class="timeline-label">Live Risk Timeline</span>
 <canvas id="risk-timeline"></canvas>
 <div class="timeline-tooltip" id="timeline-tooltip"></div>
 </div></section>
 <!-- /.app#main-layout -->
-<div class="history-viewer-backdrop" id="history-viewer-backdrop">
-<div class="history-viewer">
-<div class="history-viewer-head">
-<span class="history-viewer-title" id="history-viewer-title">Incident</span>
-<button aria-label="Close" class="history-viewer-close" id="history-viewer-close">✕</button>
-</div>
-<img alt="Incident snapshot" class="history-viewer-img" id="history-viewer-img"/>
-<div class="history-viewer-desc" id="history-viewer-desc"></div>
-<div class="history-viewer-meta" id="history-viewer-meta"></div>
-</div>
-</div><div aria-hidden="true" class="analytics-modal" id="advanced-analytics-modal">
+<div aria-hidden="true" class="analytics-modal" id="advanced-analytics-modal">
 <div aria-labelledby="advanced-analytics-title" aria-modal="true" class="analytics-modal-inner" role="dialog">
 <button aria-label="Close advanced analytics" class="modal-close-btn" id="advanced-analytics-close">✕</button>
 <div class="analytics-modal-head">
@@ -2953,9 +2877,10 @@ function getFlagColors(severityOrType) {
     }
   }
 
+  let historyViewerTimer = null
   function openHistoryViewer(entry) {
     const backdrop = document.getElementById('history-viewer-backdrop')
-    document.getElementById('history-viewer-title').textContent = entry.flagType || 'Incident'
+    document.getElementById('history-viewer-title').textContent = `Flag: ${entry.flagType || 'Incident'}`
     const img = document.getElementById('history-viewer-img')
     if (entry.snapshotUrl) {
       img.src = entry.snapshotUrl
@@ -2966,15 +2891,26 @@ function getFlagColors(severityOrType) {
     }
     document.getElementById('history-viewer-desc').textContent = entry.description || ''
     document.getElementById('history-viewer-meta').textContent =
-      entry.closedTime ? `${entry.startTime} — ${entry.closedTime}` : `Started ${entry.startTime}`
+      entry.closedTime ? `Started ${entry.startTime} — Closed ${entry.closedTime}` : `Started ${entry.startTime}`
     backdrop.classList.add('open')
+
+    // Briefly grow the whole Incident History widget so the preview has
+    // more room — shrinks back the moment it closes (see closeHistoryViewer).
+    if (typeof window.growWidgetTemporarily === 'function') window.growWidgetTemporarily('history', 3, 3)
+
+    clearTimeout(historyViewerTimer)
+    historyViewerTimer = setTimeout(closeHistoryViewer, 3500)
   }
 
-  document.getElementById('history-viewer-close').addEventListener('click', () => {
+  function closeHistoryViewer() {
+    clearTimeout(historyViewerTimer)
     document.getElementById('history-viewer-backdrop').classList.remove('open')
-  })
+    if (typeof window.restoreWidgetSize === 'function') window.restoreWidgetSize('history')
+  }
+
+  document.getElementById('history-viewer-close').addEventListener('click', closeHistoryViewer)
   document.getElementById('history-viewer-backdrop').addEventListener('click', (e) => {
-    if (e.target.id === 'history-viewer-backdrop') e.currentTarget.classList.remove('open')
+    if (e.target.id === 'history-viewer-backdrop') closeHistoryViewer()
   })
 
   function addToHistorySidebar(msg, snapshotUrl) {
@@ -4694,11 +4630,19 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
   border-radius: var(--radius-lg);
   box-shadow: 0 10px 30px rgba(0,0,0,0.35);
   overflow: hidden;
+  transition: left 0.22s cubic-bezier(.2,.8,.2,1), top 0.22s cubic-bezier(.2,.8,.2,1),
+              width 0.22s cubic-bezier(.2,.8,.2,1), height 0.22s cubic-bezier(.2,.8,.2,1),
+              box-shadow 0.22s ease;
 }
 .ws-shell.ws-dragging,
 .ws-shell.ws-resizing {
   box-shadow: 0 18px 46px rgba(0,0,0,0.5);
   z-index: 10;
+  transition: none; /* keep manual drag/resize instant, no animation lag */
+}
+.ws-shell.ws-expanded {
+  z-index: 50; /* lift above sibling widgets it may now overlap */
+  box-shadow: 0 26px 64px rgba(0,0,0,0.55);
 }
 
 .ws-header {
@@ -5134,6 +5078,40 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
   }
   window.createWidgetShell = createWidgetShell;
 
+  /* ---- temporary grow/restore (e.g. "peek" a bigger preview on click,
+     then shrink back down) — bypasses collision checks since it's a
+     short-lived, self-reverting state; the widget is lifted above its
+     siblings instead so it never permanently disturbs the layout. ---- */
+  function growWidgetTemporarily(id, addW, addH) {
+    var entry = widgets.get(id);
+    if (!entry || entry.hidden) return;
+    if (entry._origRect) return; // already expanded — don't stack growth
+
+    entry._origRect = { x: entry.x, y: entry.y, w: entry.w, h: entry.h };
+
+    var newW = Math.min(COLS, entry.w + addW);
+    var newX = entry.x + newW > COLS ? Math.max(0, COLS - newW) : entry.x;
+    var newH = entry.h + addH;
+
+    entry.x = newX; entry.w = newW; entry.h = newH;
+    entry.el.classList.add('ws-expanded');
+    setShellRect(entry.el, newX, entry.y, newW, newH);
+    updateCanvasSize();
+  }
+  window.growWidgetTemporarily = growWidgetTemporarily;
+
+  function restoreWidgetSize(id) {
+    var entry = widgets.get(id);
+    if (!entry || !entry._origRect) return;
+    var r = entry._origRect;
+    entry.x = r.x; entry.y = r.y; entry.w = r.w; entry.h = r.h;
+    entry.el.classList.remove('ws-expanded');
+    setShellRect(entry.el, r.x, r.y, r.w, r.h);
+    updateCanvasSize();
+    delete entry._origRect;
+  }
+  window.restoreWidgetSize = restoreWidgetSize;
+
   /* ---- show / hide ------------------------------------------------------ */
   function hideWidget(id) {
     var entry = widgets.get(id);
@@ -5144,6 +5122,7 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
     updateCanvasSize();
     refreshAddButtonState();
   }
+  window.hideWidget = hideWidget;
 
   function showWidgetFromRegistry(id) {
     var def = WIDGET_REGISTRY[id];
@@ -5169,6 +5148,7 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
     updateCanvasSize();
     refreshAddButtonState();
   }
+  window.showWidgetFromRegistry = showWidgetFromRegistry;
 
   /* ---- add-widget button + picker modal --------------------------------- */
   function getHiddenWidgetIds() {
@@ -5420,6 +5400,9 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
         cameraCard.style.border = 'none';
         cameraCard.style.boxShadow = 'none';
       }
+      // Dashboard starts empty — widget is prepared and registered but
+      // not shown until the user adds it via the widget library.
+      window.hideWidget('camera');
     }
 
     /* ── 2. RISK widget ────────────────────────────────────────
@@ -5471,6 +5454,9 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
         }
       });
     }
+    // Dashboard starts empty — widget is prepared and registered but
+    // not shown until the user adds it via the widget library.
+    window.hideWidget('risk');
 
     /* ── 3. SIGNALS widget ─────────────────────────────────────
        The .detection-grid lives inside the analytics modal's
@@ -5485,6 +5471,9 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
       sigWrapper.appendChild(detectionGrid);
       detectionGrid.style.height = 'auto';
       mountWidget('signals', 'Signal Belief Cards', 4, 6, 0, 4, sigWrapper);
+      // Dashboard starts empty — widget is prepared and registered but
+      // not shown until the user adds it via the widget library.
+      window.hideWidget('signals');
     }
 
     /* ── 4. FLAGS widget ───────────────────────────────────────
@@ -5508,6 +5497,9 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
       flagsPanel.style.minHeight = '0';
 
       mountWidget('flags', 'Active Flags', 5, 3, 4, 5, flagsPanel);
+      // Dashboard starts empty — widget is prepared and registered but
+      // not shown until the user adds it via the widget library.
+      window.hideWidget('flags');
     }
 
     /* ── 5. HISTORY widget ─────────────────────────────────────
@@ -5527,6 +5519,9 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
       historySidebar.style.flex         = '1';
 
       mountWidget('history', 'Incident History', 3, 6, 9, 3, historySidebar);
+      // Dashboard starts empty — widget is prepared and registered but
+      // not shown until the user adds it via the widget library.
+      window.hideWidget('history');
     }
 
     /* ── 6. GAZE widget ────────────────────────────────────────
@@ -5547,22 +5542,33 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
       gazeDebug.style.boxSizing = 'border-box';
 
       mountWidget('gaze', 'Gaze Debug Panel', 3, 3, 4, 8, gazeDebug);
+      // Dashboard starts empty — widget is prepared and registered but
+      // not shown until the user adds it via the widget library.
+      window.hideWidget('gaze');
 
-      // Patch the toggle button so it now shows/hides the widget shell
-      // instead of toggling the panel's hidden attribute.
+      // Patch the toggle button so it now shows/hides the widget via the
+      // same registry-backed path the widget library uses, instead of
+      // setting shell.style.display directly — that would desync the
+      // library's hidden-state tracking and risk a duplicate shell being
+      // created if the user later "adds" gaze from the library.
       var gazeToggleBtn = document.getElementById('gaze-debug-toggle-btn');
       if (gazeToggleBtn) {
         gazeToggleBtn.onclick = function () {
           var shell = document.getElementById('widget-gaze');
-          if (!shell) return;
-          var isVisible = shell.style.display !== 'none';
-          shell.style.display = isVisible ? 'none' : '';
+          var isVisible = !!shell && shell.style.display !== 'none';
+          if (isVisible) {
+            window.hideWidget('gaze');
+          } else {
+            window.showWidgetFromRegistry('gaze');
+          }
           gazeToggleBtn.style.color = isVisible ? '' : 'var(--accent)';
           gazeToggleBtn.textContent = isVisible ? '📊 Show Gaze Widget' : '📊 Hide Gaze Widget';
         };
-        gazeToggleBtn.textContent = '📊 Hide Gaze Widget';
-        // showGazeDebug no longer gates updateGazeDebugPanel — widget is always mounted visible
-        // so no sync needed here. showGazeDebug can be left false; it's now unused.
+        // Widget starts hidden — label reflects that the next click shows it.
+        gazeToggleBtn.textContent = '📊 Show Gaze Widget';
+        // showGazeDebug no longer gates updateGazeDebugPanel — the widget's
+        // own hidden state (via hideWidget/showWidgetFromRegistry) is now
+        // the single source of truth. showGazeDebug can be left false; it's now unused.
       }
     }
 

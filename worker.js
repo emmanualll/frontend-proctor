@@ -374,13 +374,21 @@ class ConditionTracker {
         const frameWeight = (1 / 3) / dt; // normalized to 3 FPS baseline
         this.lastFrameTime = now;
 
-        // Update smoothed confidences
+        // Update smoothed confidences — use the MAX score per class in this
+        // frame, not whichever detection happens to be last in the array.
+        // Otherwise a second low-confidence detection of the same class
+        // (extra person, misclassified object, etc.) overwrites and dilutes
+        // your own high-confidence detection in the same frame.
         const seen = new Set();
+        const maxScoreByClass = {};
         for (const det of detections) {
-            seen.add(det.class);
-            const prev = this.smoothedConf[det.class] ?? det.score;
-            this.smoothedConf[det.class] =
-                CONFIG.CONF_SMOOTH_ALPHA * det.score +
+            maxScoreByClass[det.class] = Math.max(maxScoreByClass[det.class] ?? 0, det.score);
+        }
+        for (const cls of Object.keys(maxScoreByClass)) {
+            seen.add(cls);
+            const prev = this.smoothedConf[cls] ?? maxScoreByClass[cls];
+            this.smoothedConf[cls] =
+                CONFIG.CONF_SMOOTH_ALPHA * maxScoreByClass[cls] +
                 (1 - CONFIG.CONF_SMOOTH_ALPHA) * prev;
         }
         for (const cls of Object.keys(this.smoothedConf)) {

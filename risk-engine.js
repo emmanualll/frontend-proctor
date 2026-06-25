@@ -547,9 +547,7 @@ const multiIncident = rawPersonCount > 1
     ? { category: 'MULTI', severity: 'MEDIUM', confidence: Math.min(1, (rawPersonCount - 1) * 0.5),
         explanation: `${rawPersonCount} persons detected in frame` }
     : null
-  evaluateIncident('PHONE', phoneIncident)
-  evaluateIncident('DEVICE', deviceIncident)
-  const absentIncident = results.some(r => r.condition === 'PERSON_MISSING' && r.state === 'RED')
+  const absentIncident = (results.some(r => r.condition === 'PERSON_MISSING' && r.state === 'RED') && !extraPersonActive && !phoneActive && !anyPersonDetected)
     ? { category: 'PRESENCE', severity: 'MEDIUM', confidence: 0.8,
         explanation: 'Candidate not visible in frame' }
     : null
