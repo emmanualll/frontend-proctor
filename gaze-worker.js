@@ -58,6 +58,9 @@ let lastDirection     = null           // 'left'|'right'|'up'|'down'|null
 
 let irisSmoothing = []
 const IRIS_SMOOTH_FRAMES = 6
+const GAZE_WARMUP_FRAMES = 20
+let gazeFrameCount = 0
+let lastFaceVisible = true   // optimistic default; updated from worker.js signal
 
 
 // ─── Math helpers ────────────────────────────────────────────
@@ -402,12 +405,18 @@ self.onmessage = async (e) => {
     awayDurations  = []
     directionSwitches = []
     lastDirection  = null
+    gazeFrameCount = 0
+    lastFaceVisible = true
     console.log('[gaze-worker] recalibrating...')
     return
   }
 
 if (msg.type !== 'frame') return
   if (!landmarker) { msg.frame.close(); return }
+
+  gazeFrameCount++
+  if (msg.faceVisible !== undefined) lastFaceVisible = msg.faceVisible
+  if (gazeFrameCount <= GAZE_WARMUP_FRAMES) { msg.frame.close(); return }
 
   const result = landmarker.detectForVideo(msg.frame, msg.timestamp)
   const personBox = msg.personBox ?? null
@@ -462,6 +471,21 @@ if (personBox && landmarks && !calibrating) {
 
   // calibration phase
   if (calibrating) {
+    if (!lastFaceVisible) {
+      // Face not legible — stall calibration, don't consume garbage frames
+      self.postMessage({
+        type: 'gaze',
+        state: 'calibrating',
+        score: 0,
+        awayEventCount: 0,
+        awayDuration60: 0,
+        oscillations30: 0,
+        baselineReady: false,
+        calibrationProgress: Math.round((calibFrames.length / CALIBRATION_FRAMES) * 100),
+        pitch, yaw
+      })
+      return
+    }
     const done = addCalibrationFrame(pitch, yaw, roll)
     self.postMessage({
       type: 'gaze',

@@ -37,6 +37,8 @@ const metrics = {
 let receivedFrames = 0;
 let overwrittenFrames = 0;
 let processedFrames = 0;
+const FACE_VIS_WARMUP_FRAMES = 20;
+let faceVisProcessedCount = 0;
 
 async function loadModel() {
     session = await ort.InferenceSession.create(
@@ -506,6 +508,86 @@ const screen = getScreenBrightnessState(imageData, best.box)
     explanation: `${best.class} visible with screen off` }
 }
 
+function classifyFaceVisibility(imageData, personBox) {
+  if (!personBox) return null
+
+  // Derive face crop: top 30% of the person box (head region),
+  // inset 18% on the left/right edges to exclude rim-light/halo bleed
+  // that hugs the boundary between head and background.
+  const bw = personBox.x2 - personBox.x1
+  const bh = personBox.y2 - personBox.y1
+  const INSET = 0.30
+  const fx1 = Math.max(0, Math.floor(personBox.x1 + bw * INSET))
+  const fy1 = Math.max(0, Math.floor(personBox.y1))
+  const fx2 = Math.min(MODEL_SIZE - 1, Math.ceil(personBox.x1 + bw * (1 - INSET)))
+  const fy2 = Math.min(MODEL_SIZE - 1, Math.ceil(personBox.y1 + bh * 0.50))
+
+  if ((fx2 - fx1) < 4 || (fy2 - fy1) < 4) return null
+
+  const data = imageData.data
+  let faceSum = 0, faceCount = 0
+  let varianceAcc = 0
+
+  // First pass: mean luminance of face crop
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const idx = (py * MODEL_SIZE + px) * 4
+      const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114
+      faceSum += lum
+      faceCount++
+    }
+  }
+  if (faceCount === 0) return null
+  const faceMean = faceSum / faceCount
+
+  // Second pass: variance + brightness histogram within face crop
+  let darkPixels = 0, brightPixels = 0
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const idx = (py * MODEL_SIZE + px) * 4
+      const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114
+      const diff = lum - faceMean
+      varianceAcc += diff * diff
+      if (lum < 50) darkPixels++        // near-black bucket
+      if (lum > 200) brightPixels++     // near-white / glare bucket
+    }
+  }
+  const faceVariance  = varianceAcc / faceCount
+  const darkFraction  = darkPixels / faceCount
+  const brightFraction = brightPixels / faceCount
+
+  // Sample background brightness (area outside person box, full frame)
+  let bgSum = 0, bgCount = 0
+  for (let py = 0; py < MODEL_SIZE; py += 4) {
+    for (let px = 0; px < MODEL_SIZE; px += 4) {
+      if (px >= personBox.x1 && px <= personBox.x2 && py >= personBox.y1 && py <= personBox.y2) continue
+      const idx = (py * MODEL_SIZE + px) * 4
+      const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114
+      bgSum += lum
+      bgCount++
+    }
+  }
+  const bgMean = bgCount > 0 ? bgSum / bgCount : 0
+
+  console.log('[facevis] faceMean:', faceMean.toFixed(1), 'variance:', faceVariance.toFixed(1), 'bgMean:', bgMean.toFixed(1))
+
+  const isBacklit  = bgMean > faceMean + 40
+  const isDark     = faceMean < 40
+  const isFlat     = faceVariance < 180   // silhouette: low internal contrast
+  const isBimodal  = (darkFraction > 0.25 && brightFraction > 0.25) ||
+                      (darkFraction > 0.5 && brightFraction > 0.03 && faceVariance > 1000)  // glare/halo bleeding into crop, incl. thin rim-light slivers
+
+  if (isDark || (isBacklit && isFlat) || isBimodal) {
+    const reason = isBacklit ? 'backlit' : 'low_light'
+    return { category: 'FACE_VISIBILITY', severity: 'ADVISORY', confidence: 0.7,
+      explanation: reason === 'backlit'
+        ? 'Face appears backlit — background much brighter than face'
+        : 'Face region too dark to read clearly',
+      reason }
+  }
+  return null
+}
+
 const phoneSignal = (dets, smoothed) => {
   const phoneDets = dets.filter(d => {
     if (d.class !== 'cell phone') return false
@@ -739,7 +821,14 @@ const phoneDet = detections.find(d => d.class === 'cell phone')
     }
     const phoneIncident = classifyPhone(detections, imageData)
     const deviceIncident = classifyDevice(detections, imageData)
-    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass, phoneScreenState, phoneIncident, deviceIncident }
+
+    faceVisProcessedCount++
+    let faceVisibilityIncident = null
+    if (faceVisProcessedCount > FACE_VIS_WARMUP_FRAMES) {
+      faceVisibilityIncident = classifyFaceVisibility(imageData, personBox)
+    }
+
+    return { results, overall, type: "update", phoneRawConf, phoneZone, personZones, personBox, rawPersonCount, deviceRawConf, deviceZone, deviceClass, phoneScreenState, phoneIncident, deviceIncident, faceVisibilityIncident, faceVisible: faceVisibilityIncident === null && personBox !== null }
 }
 
 async function startProcessing() {

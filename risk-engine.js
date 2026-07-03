@@ -15,6 +15,31 @@ let lastRiskUpdateTime = Date.now()
 const RISK_ACCUMULATE_RATE = 0.35       // fraction of windowScore pulled in per SCORE_INTERVAL_MS
 const RISK_DECAY_HALF_LIFE_MS = 3000    // risk halves every 3s once signal clears
 let activeIncidentId = null
+
+// ─── Session flag collector (End Session export) ──────────────
+// Accumulates every flag fired, including resolved ones, for xlsx export.
+window._sessionFlags = []
+
+window._collectFlag = function(msg) {
+  if (!msg) return
+  window._sessionFlags.push({
+    raw: msg,
+    collectedAt: Date.now(),
+    resolved: false,
+    resolvedAt: null
+  })
+}
+
+window._markFlagResolved = function(id) {
+  const entry = window._sessionFlags.find(f => String(f.raw.id) === String(id))
+  if (entry) {
+    entry.resolved = true
+    entry.resolvedAt = Date.now()
+  }
+}
+// ─────────────────────────────────────────────────────────────
+
+
 let consecutiveHighTicks = 0
 let consecutiveLowTicks = 0
 let lastIncidentCloseTime = 0
@@ -83,6 +108,40 @@ export function updateEyeAlerts(msg) {
   document.body.appendChild(toast)
   console.log('toast appended', toast)
   setTimeout(() => toast.remove(), 10000)
+}
+
+// ─── Face visibility advisory ────────────────────────────────
+let _faceVisToast = null
+
+export function showFaceVisibilityNotice(visible, reason) {
+  if (visible) {
+    if (_faceVisToast) return  // already showing
+    const msg = reason === 'backlit'
+      ? "Your face appears backlit — try moving a light source in front of you."
+      : "We can't see your face clearly — try adjusting your lighting."
+    const toast = document.createElement('div')
+    toast.style.cssText = `
+      position:fixed; top:20px; left:50%; transform:translateX(-50%);
+      padding:10px 36px 10px 16px; border-radius:8px; font-size:12px;
+      font-family:var(--font-mono); border:1px solid #92400e;
+      background:#2a1605; color:#fcd34d; z-index:9999;
+      display:flex; align-items:center; gap:8px;
+      animation:slideUp 0.2s ease;
+    `
+    toast.innerHTML = `💡 ${msg}`
+    const close = document.createElement('button')
+    close.style.cssText = `
+      position:absolute; top:6px; right:8px; background:none; border:none;
+      color:#fcd34d; font-size:14px; cursor:pointer; line-height:1; padding:0;
+    `
+    close.textContent = '×'
+    close.onclick = () => { toast.remove(); _faceVisToast = null }
+    toast.appendChild(close)
+    document.body.appendChild(toast)
+    _faceVisToast = toast
+  } else {
+    if (_faceVisToast) { _faceVisToast.remove(); _faceVisToast = null }
+  }
 }
 
 // ─── Gaze flag state ─────────────────────────────────────────
@@ -829,3 +888,25 @@ window._homePosition = () => homePosition
 window._positionFlag = () => ({ active: activePositionFlag, id: lastPositionFlagId })
 window._lastGazeMsg = () => lastGazeMsg
 window._gazeFlag = () => ({ active: activeGazeFlag, id: lastGazeFlagId })
+
+// ─── Hook collector into addFlag / removeFlag ─────────────────
+// We wait for DOMContentLoaded because window.addFlag is defined
+// by an inline <script> in index.html that runs after this module loads.
+document.addEventListener('DOMContentLoaded', function () {
+  if (typeof window.addFlag === 'function') {
+    const _origAddFlag = window.addFlag
+    window.addFlag = function (msg) {
+      window._collectFlag(msg)
+      return _origAddFlag(msg)
+    }
+  }
+
+  if (typeof window.removeFlag === 'function') {
+    const _origRemoveFlag = window.removeFlag
+    window.removeFlag = function (id) {
+      window._markFlagResolved(id)
+      return _origRemoveFlag(id)
+    }
+  }
+}, { once: true })
+// ─────────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 <meta charset="utf-8"/>
 <title>ProctorSense — Monitoring Console</title>
 <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -230,6 +231,30 @@ body {
 }
 .icon-btn:hover { background: var(--bg-hover); color: var(--text-main); border-color: var(--text-muted); }
 .theme-toggle { all: unset; }
+/* ── End Session button ── */
+.end-session-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 13px;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  border: 1px solid var(--danger-bd);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+  white-space: nowrap;
+}
+.end-session-btn:hover {
+  background: #3b0a0a;
+  border-color: var(--danger);
+}
+.end-session-btn i { font-size: 12px; }
 
 /* ═══════════════════════════ TOP SECTION: CAMERA + RISK ═══════════════════════════ */
 .top-section {
@@ -691,7 +716,9 @@ body {
   flex-shrink: 0;
   display: flex; flex-direction: column;
   padding: 4px 16px 14px;
+  height: 190px;
   max-height: 190px;
+  overflow: hidden;
 }
 
 .badge-count {
@@ -704,7 +731,8 @@ body {
   display: flex; flex-direction: row; gap: 8px;
   overflow-x: auto; overflow-y: hidden;
   padding: 2px 2px 8px;
-  min-height: 86px;
+  flex: 1;
+  min-height: 0;
 }
 
 .empty-state {
@@ -1514,20 +1542,20 @@ body {
     background:var(--bg);
     padding:14px;
   }
-  .analytics-panel--history .timeline-section{
+  .analytics-modal .analytics-panel--history .timeline-section{
     padding:0;
     max-height:none;
   }
-  .analytics-panel--history .section-header{
+  .analytics-modal .analytics-panel--history .section-header{
     padding:0 0 12px;
   }
-  .analytics-panel--history .section-title{
+  .analytics-modal .analytics-panel--history .section-title{
     color:var(--text-sub);
   }
-  .analytics-panel--history .incidents-list{
+  .analytics-modal .analytics-panel--history .incidents-list{
     min-height:150px;
   }
-  .analytics-panel--history .empty-state{
+  .analytics-modal .analytics-panel--history .empty-state{
     width:100%;
   }
 
@@ -1720,6 +1748,10 @@ body {
 <span class="candidate-id">CAND-0001</span>
 </div>
 <div style="display:flex; flex-direction:column; align-items:flex-end; gap:1px;">
+  <button class="end-session-btn" id="end-session-btn" title="End session and download flag report">
+    <i class="ti ti-player-stop-filled"></i>
+    End Session
+  </button>
 <span class="session-timer-label">Elapsed</span>
 <span class="session-timer" id="session-timer">00:00</span>
 </div>
@@ -2559,7 +2591,7 @@ window.updateRiskTimeline = function(score, flagEvent) {
   _recDotObs.observe(document.getElementById('rec-dot'), { attributes: true, attributeFilter: ['class'] });
 </script>
 <script type="module">
-import { updateSignals, updateGazeSignals, setEyeTracking, updateEyeAlerts } from './risk-engine.js'
+import { updateSignals, updateGazeSignals, setEyeTracking, updateEyeAlerts, showFaceVisibilityNotice } from './risk-engine.js'
   window.setEyeTracking = setEyeTracking
   const worker = new Worker("./worker.js");
   const gazeWorker = new Worker('./gaze-worker.js');
@@ -3084,14 +3116,17 @@ worker.onmessage = (e) => {
   if (msg.type === "update") {
     console.log('[DEBUG main thread] phoneRawConf:', msg.phoneRawConf, 'full msg keys:', Object.keys(msg))
     updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount, msg.deviceRawConf, msg.deviceZone, msg.deviceClass, msg.phoneIncident, msg.deviceIncident)
+    if (msg.faceVisibilityIncident) showFaceVisibilityNotice(true, msg.faceVisibilityIncident.reason)
+    else showFaceVisibilityNotice(false)
     window.updatePhoneScreenState(msg.phoneScreenState === 'on' ? 'on' : msg.phoneScreenState === 'off' ? 'off' : null);
     window._lastPersonBox = msg.personBox;
+    window._lastFaceVisible = msg.faceVisible ?? true;
 
     const now = performance.now()
 if (now - lastGazeFrameTime >= 100) {
   lastGazeFrameTime = now
   const gazeFrame = new VideoFrame(video)
-  gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now, personBox: window._lastPersonBox ?? null }, [gazeFrame])
+  gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now, personBox: window._lastPersonBox ?? null, faceVisible: window._lastFaceVisible ?? true }, [gazeFrame])
 }
 
     worker.postMessage({
@@ -4661,6 +4696,95 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
     document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0));
   }
 })();
+</script>
+<script>
+(function () {
+  // Wait until the DOM (and all inline scripts) are fully loaded.
+  document.addEventListener('DOMContentLoaded', function () {
+    const btn = document.getElementById('end-session-btn')
+    if (!btn) return
+
+    btn.addEventListener('click', function () {
+      if (!confirm('End this session and download the flag report?')) return
+      // Guard: SheetJS must be present.
+      if (typeof XLSX === 'undefined') {
+        alert('SheetJS (XLSX) library not loaded. Check your CDN script tag.')
+        return
+      }
+
+      const flags = Array.isArray(window._sessionFlags) ? window._sessionFlags : []
+
+      // Build rows.
+      const rows = flags.map(function (entry) {
+        const f = entry.raw || {}
+        const triggeredAt = entry.collectedAt
+  ? new Date(entry.collectedAt).toLocaleString()
+  : (f.startTime || '—')
+        const exportTime   = Date.now()
+      const resolvedAtMs = entry.resolvedAt
+      const endMs        = resolvedAtMs || exportTime
+      const durationSec  = entry.collectedAt
+        ? Math.round((endMs - entry.collectedAt) / 1000)
+        : null
+
+      return {
+        'Flag Type':    f.flagType  || f.type || f.name || '—',
+        'Triggered At': triggeredAt,
+        'Severity':     (f.severity || '—').toUpperCase(),
+        'Escalated':    f.correlated ? 'Yes' : 'No',
+        'Resolved':     entry.resolved ? 'Yes' : 'No (active at end)',
+        'Duration (s)': durationSec !== null ? durationSec : '—'
+      }
+      })
+
+      // If no flags were fired, still produce a file with a header row.
+      const worksheet = rows.length > 0
+        ? XLSX.utils.json_to_sheet(rows)
+        : XLSX.utils.aoa_to_sheet([['Flag Type','Triggered At','Severity','Escalated','Resolved','Duration (s)'],
+                                    ['No flags triggered during this session','','','','','']])
+
+      // Column widths for readability.
+      worksheet['!cols'] = [
+        { wch: 18 }, { wch: 14 }, { wch: 10 },
+        { wch: 10 }, { wch: 10 }, { wch: 14 }
+      ]
+
+      const candidateId = (document.querySelector('.candidate-id') || {}).textContent || 'UNKNOWN'
+      const sessionStart = window._sessionStart
+        ? new Date(window._sessionStart).toLocaleString()
+        : '—'
+      const sessionDurSec = window._sessionStart
+        ? Math.round((Date.now() - window._sessionStart) / 1000)
+        : '—'
+      const peakRisk = typeof window._getRisk === 'function'
+        ? window._getRisk()
+        : '—'
+      const totalFlags = flags.length
+      const resolvedCount = flags.filter(function(e) { return e.resolved }).length
+
+      const summarySheet = XLSX.utils.aoa_to_sheet([
+        ['ProctorSense — Session Report'],
+        [],
+        ['Candidate ID',     candidateId],
+        ['Session Started',  sessionStart],
+        ['Duration (s)',     sessionDurSec],
+        ['Total Flags',      totalFlags],
+        ['Resolved Flags',   resolvedCount],
+        ['Active at End',    totalFlags - resolvedCount],
+        ['Peak Risk Score',  typeof peakRisk === 'number' ? Math.round(peakRisk) : peakRisk],
+        ['Export Time',      new Date().toLocaleString()],
+      ])
+
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, summarySheet, 'Summary')
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Session Flags')
+
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+      const safeCandidateId = candidateId.replace(/[^a-zA-Z0-9_-]/g, '_')
+      XLSX.writeFile(workbook, 'ProctorSense_' + safeCandidateId + '_' + ts + '.xlsx')
+    })
+  })
+})()
 </script>
 </body>
 </html>

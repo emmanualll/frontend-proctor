@@ -785,6 +785,12 @@ body {
   display: flex; flex-direction: column;
   overflow: hidden;
   position: relative; /* contains .history-viewer-backdrop to this panel only */
+  /* mountWidget() clears any inline height it was given during migration,
+     so without a real height here the panel just shrinks to fit its
+     header + list — leaving the preview (and its image) stuck in a
+     sliver regardless of how big the widget itself is resized. */
+  height: 100%;
+  width: 100%;
 }
 .history-sidebar-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -4861,9 +4867,20 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
   var COL_W = 100;   // must match --ws-col-w
   var ROW_H = 84;    // must match --ws-row-h
   var GAP   = 10;    // must match --ws-gap
-  var COLS  = 12;    // must match --ws-cols
+  var COLS  = 12;    // must match --ws-cols; baseline/minimum, recalculated wider by recalcCols()
   var MIN_ROWS = 6;
   var MAX_ROWS = 200; // safety cap for drag/resize clamping
+
+  /* Recompute COLS from the grid's real pixel width so wide viewports get
+     extra columns instead of leaving a fixed-grid dead zone on the right.
+     Never goes below the 12-col baseline above. Existing widget x,y are
+     still valid after growing COLS since the addressable space only grows. */
+  function recalcCols() {
+    if (!grid) return;
+    var available = grid.clientWidth || 0;
+    var fitCols = Math.floor((available - GAP) / (COL_W + GAP));
+    COLS = Math.max(12, fitCols);
+  }
 
   /* ---- widget registry: id -> { title, w, h, x, y } ------------------ */
   var WIDGET_REGISTRY = {
@@ -5284,7 +5301,17 @@ const signals = typeof window._lastSnapshot === 'function' ? window._lastSnapsho
     });
 
     refreshAddButtonState();
+    recalcCols();
     updateCanvasSize();
+
+    var resizeColsTimer = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(resizeColsTimer);
+      resizeColsTimer = setTimeout(function () {
+        recalcCols();
+        updateCanvasSize();
+      }, 150);
+    });
   }
 
   if (document.readyState === 'complete' || document.readyState === 'interactive') {
