@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>ProctorSense — Candidate</title>
+<style>
+  :root {
+    --bg-top: #0f1420;
+    --bg-bottom: #161c2c;
+    --card-bg: rgba(255, 255, 255, 0.04);
+    --card-border: rgba(255, 255, 255, 0.08);
+    --text-primary: #eef0f5;
+    --text-secondary: #9aa3b8;
+    --text-muted: #6b7387;
+    --accent-live: #34d399;
+    --accent-connecting: #fbbf24;
+    --accent-error: #f87171;
+    --shadow-color: rgba(0, 0, 0, 0.45);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: radial-gradient(120% 120% at 50% 0%, var(--bg-top) 0%, var(--bg-bottom) 60%, #0a0d15 100%);
+    color: var(--text-primary);
+    font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 460px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 20px;
+    padding: 32px 32px 28px;
+    backdrop-filter: blur(20px);
+    box-shadow: 0 24px 60px var(--shadow-color), inset 0 1px 0 rgba(255,255,255,0.04);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .brand-row svg { width: 14px; height: 14px; opacity: 0.8; }
+
+  /* The candidate does not see a dashboard. The video element must exist
+     and keep playing (the pipeline reads frames from it / captureProof
+     grabs snapshots from it) but it does not need to be visible. */
+  .video-frame {
+    position: relative;
+    width: 100%;
+    max-width: 340px;
+    border-radius: 16px;
+    padding: 4px;
+    background: linear-gradient(135deg, rgba(251,191,36,0.5), rgba(251,191,36,0.15));
+    transition: background 0.4s ease;
+  }
+  .video-frame.live {
+    background: linear-gradient(135deg, rgba(52,211,153,0.55), rgba(52,211,153,0.12));
+  }
+  .video-frame.error {
+    background: linear-gradient(135deg, rgba(248,113,113,0.55), rgba(248,113,113,0.12));
+  }
+
+#video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 13px;
+  background: #05070c;
+  transform: scaleX(-1);
+  object-fit: cover;
+}
+
+.status-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+}
+
+  .status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent-connecting);
+    display: inline-block;
+    margin-right: 8px;
+    position: relative;
+  }
+  .status-dot::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+    background: inherit;
+    opacity: 0.35;
+    animation: pulse 2s ease-out infinite;
+  }
+  .status-dot.live { background: var(--accent-live); }
+  .status-dot.connecting { background: var(--accent-connecting); }
+  .status-dot.error { background: var(--accent-error); animation: none; }
+  .status-dot.error::after { animation: none; opacity: 0; }
+
+  @keyframes pulse {
+    0%   { transform: scale(1);   opacity: 0.35; }
+    70%  { transform: scale(2.4); opacity: 0; }
+    100% { transform: scale(2.4); opacity: 0; }
+  }
+
+  .status-line {
+    font-size: 13.5px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .status-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .reassurance {
+    margin-top: 4px;
+    padding-top: 16px;
+    border-top: 1px solid var(--card-border);
+    width: 100%;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+
+  .reassurance svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: var(--text-muted);
+  }
+
+  .reassurance p {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-muted);
+    text-align: left;
+  }
+
+  /* ── Pre-session calibration notice ─────────────────────────────────── */
+  .calibration-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(7, 9, 15, 0.82);
+    backdrop-filter: blur(8px);
+    transition: opacity 0.5s ease;
+    opacity: 1;
+  }
+  .calibration-overlay.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .calibration-card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 20px;
+    padding: 32px 28px;
+    box-shadow: 0 24px 60px var(--shadow-color), inset 0 1px 0 rgba(255,255,255,0.04);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 14px;
+  }
+
+  .calibration-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(52, 211, 153, 0.12);
+    color: var(--accent-live);
+    margin-bottom: 4px;
+  }
+  .calibration-icon svg { width: 22px; height: 22px; }
+
+  .calibration-title {
+    font-size: 16.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .calibration-text {
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    margin: 0;
+  }
+
+  .calibration-progress-wrap {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.08);
+    overflow: hidden;
+    margin-top: 6px;
+  }
+
+  .calibration-progress-bar {
+    height: 100%;
+    width: 6%;
+    border-radius: 999px;
+    background: var(--accent-live);
+    transition: width 0.35s ease;
+  }
+</style>
+</head>
+<body>
+
+<!-- Minimal "monitoring active" indicator — no dashboard beyond this. -->
+<div class="page">
+  <div class="card">
+
+    <div class="brand-row">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+      Secure Proctoring Session
+    </div>
+
+    <div class="video-frame connecting" id="video-frame">
+      <video
+          id="video"
+          autoplay
+          playsinline
+          muted>
+      </video>
+    </div>
+
+    <div class="status-wrap">
+      <div class="status-title">
+          <span class="status-dot connecting" id="status-dot"></span>
+          <span id="status-title-text">Starting monitoring session…</span>
+      </div>
+
+      <div class="status-line" id="status-detail">
+          Requesting camera access…
+      </div>
+    </div>
+
+    <div class="reassurance">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <p>Your camera feed is used only to verify exam integrity. You don't need to do anything — just continue your exam as normal.</p>
+    </div>
+
+  </div>
+</div>
+
+<div class="calibration-overlay" id="calibration-overlay">
+  <div class="calibration-card">
+    <div class="calibration-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21a8 8 0 1 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>
+    </div>
+    <div class="calibration-title" id="calibration-title">Let's get you set up</div>
+    <p class="calibration-text" id="calibration-text">To track your position accurately, we need to calibrate our models. Please sit the way you will throughout the exam, then we'll begin.</p>
+    <div class="calibration-progress-wrap" id="calibration-progress-wrap" style="display: none;">
+      <div class="calibration-progress-bar" id="calibration-progress-bar"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { updateSignals, updateGazeSignals, setEyeTracking, updateEyeAlerts, showFaceVisibilityNotice } from './risk-engine.js'
+
+// ─── WebSocket relay connection ─────────────────────────────────────────
+// Configurable relay address. Change this if the relay server runs
+// somewhere other than localhost:8080.
+const RELAY_URL = 'ws://localhost:8080'
+
+const RECONNECT_BASE_DELAY_MS = 1000
+const RECONNECT_MAX_DELAY_MS = 15000
+
+let ws = null
+let reconnectAttempt = 0
+let reconnectTimer = null
+let outgoingQueue = [] // buffered messages while socket isn't open
+
+function setStatus(mode, detail) {
+  const dot = document.getElementById('status-dot')
+  const title = document.getElementById('status-title-text')
+  const detailEl = document.getElementById('status-detail')
+  const frame = document.getElementById('video-frame')
+  if (dot) dot.className = 'status-dot ' + mode
+  if (frame) frame.className = 'video-frame ' + mode
+  if (title) {
+    title.textContent =
+      mode === 'live' ? 'Monitoring active' :
+      mode === 'error' ? 'Monitoring interrupted' :
+      'Connecting…'
+  }
+  if (detailEl && detail) detailEl.textContent = detail
+}
+
+function connectRelay() {
+  clearTimeout(reconnectTimer)
+  setStatus('connecting', 'Connecting to proctor session…')
+
+  ws = new WebSocket(RELAY_URL)
+
+  ws.addEventListener('open', () => {
+    reconnectAttempt = 0
+    // Identify this connection to the relay per the relay's handshake protocol.
+    ws.send(JSON.stringify({ type: 'hello', role: 'candidate' }))
+    setStatus('live', 'Monitoring active — connected to proctor session')
+    flushQueue()
+  })
+
+  ws.addEventListener('message', (event) => {
+    handleServerMessage(event.data)
+  })
+
+  ws.addEventListener('close', () => {
+    setStatus('connecting', 'Reconnecting to proctor session…')
+    scheduleReconnect()
+  })
+
+  ws.addEventListener('error', () => {
+    setStatus('error', 'Connection error — retrying…')
+    // 'close' will also fire after 'error' for a failed connection attempt,
+    // so reconnect scheduling is left to the close handler to avoid
+    // double-scheduling.
+  })
+}
+
+function scheduleReconnect() {
+  clearTimeout(reconnectTimer)
+  const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempt))
+  reconnectAttempt++
+  reconnectTimer = setTimeout(connectRelay, delay)
+}
+
+function flushQueue() {
+  if (!outgoingQueue.length) return
+  const pending = outgoingQueue
+  outgoingQueue = []
+  for (const msg of pending) sendRaw(msg)
+}
+
+function sendRaw(obj) {
+  const text = JSON.stringify(obj)
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(text)
+    } catch (err) {
+      // Send failed unexpectedly — requeue so it isn't silently dropped.
+      outgoingQueue.push(obj)
+    }
+  } else {
+    outgoingQueue.push(obj)
+  }
+}
+
+// Exposed for risk-engine.js (and this file) to call instead of touching
+// the DOM. This is the single point every former render call now funnels
+// through — risk-engine.js does `window.sendToProctor({ type, ...payload })`.
+window.sendToProctor = function (obj) {
+    console.log("➡️ Sending to proctor:", obj)
+  sendRaw(obj)
+}
+
+// ─── Extension point: proctor -> candidate commands ─────────────────────
+// The relay currently only requires candidate -> proctor traffic, but the
+// wire format already supports the reverse direction. Handle whatever the
+// proctor sends here. Two commands are wired up already since the
+// candidate UI buttons that used to trigger them (recalibrate, eye
+// tracking toggle) no longer exist on this page — the proctor is now the
+// only place these can be triggered from.
+function handleServerMessage(raw) {
+  let msg
+  try {
+    msg = JSON.parse(raw)
+  } catch {
+    return
+  }
+
+  if (msg.type === 'recalibrate') {
+    gazeWorker.postMessage({ type: 'recalibrate' })
+    return
+  }
+
+  if (msg.type === 'set_eye_tracking') {
+    setEyeTracking(!!msg.enabled)
+    return
+  }
+
+  // Add further proctor -> candidate command handling here as needed.
+}
+
+connectRelay()
+
+// ─── Capture + compute pipeline (unchanged from index.html) ────────────
+window.setEyeTracking = setEyeTracking
+const worker = new Worker("./worker.js");
+const gazeWorker = new Worker('./gaze-worker.js');
+const proofCanvas = new OffscreenCanvas(320, 240);
+const proofCtx = proofCanvas.getContext('2d');
+
+window.captureProof = function() {
+  proofCtx.drawImage(video, 0, 0, proofCanvas.width, proofCanvas.height)
+  // NOTE: transferToImageBitmap() detaches proofCanvas's backing store, which
+  // breaks every capture after the first since this canvas is shared/reused.
+  // getImageData + putImageData on a throwaway canvas keeps proofCanvas intact
+  // so every signal (person/multi/phone/device/gaze) gets its own real snapshot.
+  const snapshot = new OffscreenCanvas(proofCanvas.width, proofCanvas.height)
+  const snapshotCtx = snapshot.getContext('2d')
+  snapshotCtx.drawImage(proofCanvas, 0, 0)
+  return snapshot.transferToImageBitmap()
+}
+
+const TARGET_CAPTURE_FPS = 8;
+const FRAME_INTERVAL_US  = 1_000_000 / TARGET_CAPTURE_FPS;
+
+function realTime() {
+  return new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+  })
+}
+window.realTime = realTime
+
+let lastGazeFrameTime = 0
+
+const motionWorker = new Worker('./motion-worker.js')
+
+let lastMotionFrameTime = 0
+const MOTION_SAMPLE_INTERVAL = 5000 // every 5 seconds
+
+// ─── Motion event relay ──────────────────────────────────────────────────
+// motion-worker.js now encodes before/after/diff to base64 JPEG itself
+// (moved off the main thread) and sends those strings directly — no
+// conversion or bitmap.close() needed here anymore.
+
+motionWorker.onmessage = (e) => {
+  const msg = e.data
+  if (msg.type !== 'motion') return
+
+  const data = {
+    motionDetected: msg.motionDetected,
+    motionRatio: msg.motionRatio,
+    changedPx: msg.changedPx,
+    activeZones: msg.activeZones,
+    isFlash: msg.isFlash,
+    flashZones: msg.flashZones,
+    beforeBitmap: msg.beforeBitmap,
+    afterBitmap: msg.afterBitmap,
+    diffBitmap: msg.diffBitmap,
+    id: Date.now()
+  }
+
+  window.sendToProctor({ type: 'motion_event', data })
+}
+
+gazeWorker.onmessage = (e) => {
+  const msg = e.data
+
+  if (msg.type === 'error') {
+    console.error('gaze worker error:', msg.message)
+    return
+  }
+  if (msg.type === 'eyeAlert') {
+    updateEyeAlerts(msg)
+    return
+  }
+
+  if (msg.type !== 'gaze') return
+
+  if (msg.state === 'calibrating') {
+    setCalibrationPhase('calibrating')
+    updateCalibrationProgress(msg.calibrationProgress)
+    window.sendToProctor({
+      type: 'calibration_status',
+      calibrating: true,
+      progress: msg.calibrationProgress
+    })
+    return
+  }
+
+  if (!msg.baselineReady) return
+  dismissCalibrationOverlay()
+  window.sendToProctor({ type: 'calibration_status', calibrating: false, progress: 100 })
+
+  window._gazeState = msg.state
+  window._gazeScore = msg.score
+
+  //console.log('gaze:', msg.state, 'score:', msg.score, 'deviation:', msg.deviation)
+
+  updateGazeSignals(msg)
+}
+
+worker.onmessage = (e) => {
+  const msg = e.data;
+  if (msg.type === "stats") {
+    return;
+  }
+  if (msg.type === "update") {
+    //console.log('[DEBUG main thread] phoneRawConf:', msg.phoneRawConf, 'full msg keys:', Object.keys(msg))
+    updateSignals(msg.results, msg.phoneRawConf, msg.phoneZone, msg.personZones, msg.rawPersonCount, msg.deviceRawConf, msg.deviceZone, msg.deviceClass, msg.phoneIncident, msg.deviceIncident)
+    if (msg.faceVisibilityIncident) showFaceVisibilityNotice(true, msg.faceVisibilityIncident.reason)
+    else showFaceVisibilityNotice(false)
+    window.sendToProctor({
+      type: 'phone_screen_state',
+      state: msg.phoneScreenState === 'on' ? 'on' : msg.phoneScreenState === 'off' ? 'off' : null
+    })
+    window._lastPersonBox = msg.personBox;
+    window._lastFaceVisible = msg.faceVisible ?? true;
+
+    const now = performance.now()
+    if (now - lastGazeFrameTime >= 100) {
+      lastGazeFrameTime = now
+      const gazeFrame = new VideoFrame(video)
+      gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now, personBox: window._lastPersonBox ?? null, faceVisible: window._lastFaceVisible ?? true }, [gazeFrame])
+    }
+
+    worker.postMessage({
+      type: 'riskLevel',
+      level: window._getRisk() < 30 ? 'low'
+        : window._getRisk() < 60 ? 'medium'
+        : window._getRisk() < 80 ? 'high'
+        : 'critical'
+    });
+  }
+  if (msg.type === "comparison") {
+    //console.log(`${msg.model} | inference: ${msg.inferenceMs}ms | persons: ${msg.personCount} | avg conf: ${msg.avgConfidence} | detected: ${msg.detections.join(', ')}`);
+    return;
+  }
+};
+
+function setStartupStatus(text) {
+  const el = document.getElementById('status-detail')
+  if (el) el.textContent = text
+}
+
+// ─── Pre-session calibration overlay ────────────────────────────────────
+// Shown from page load so the candidate gets seated correctly before the
+// models start relying on their position. Swaps to a "Calibrating…" state
+// once the gaze worker actually starts calibrating, then fades out for
+// good the first time baselineReady comes back true.
+let calibrationOverlayDismissed = false
+
+function setCalibrationPhase(phase) {
+  const title = document.getElementById('calibration-title')
+  const text = document.getElementById('calibration-text')
+  const progressWrap = document.getElementById('calibration-progress-wrap')
+
+  if (phase === 'calibrating') {
+    if (title) title.textContent = 'Calibrating…'
+    if (text) text.textContent = "Stay seated and look at your screen naturally — this only takes a few seconds."
+    if (progressWrap) progressWrap.style.display = 'block'
+  }
+}
+
+function updateCalibrationProgress(progress) {
+  const bar = document.getElementById('calibration-progress-bar')
+  if (bar && typeof progress === 'number') {
+    bar.style.width = Math.max(6, Math.min(100, progress)) + '%'
+  }
+}
+
+function dismissCalibrationOverlay() {
+  if (calibrationOverlayDismissed) return
+  calibrationOverlayDismissed = true
+  const overlay = document.getElementById('calibration-overlay')
+  if (overlay) overlay.classList.add('hidden')
+}
+
+async function start() {
+  setStartupStatus("Requesting camera access…");
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+  } catch (e) {
+    setStatus('error', 'Camera access denied — check permissions and reload')
+    return;
+  }
+
+  setStartupStatus("Starting video stream…");
+  const video = document.getElementById("video");
+  video.srcObject = stream;
+  await video.play();
+
+  setStartupStatus("Calibrating…");
+  setCalibrationPhase('calibrating');
+
+  const [track] = stream.getVideoTracks();
+  const processor = new MediaStreamTrackProcessor({ track });
+  const reader = processor.readable.getReader();
+
+  let lastSentTs = 0;
+
+  async function frameLoop() {
+    while (true) {
+      const { value: frame, done } = await reader.read();
+      if (done) break;
+
+      const ts = frame.timestamp;
+
+      if (ts - lastSentTs < FRAME_INTERVAL_US) {
+        frame.close();
+        continue;
+      }
+
+      lastSentTs = ts;
+
+      const now = Date.now()
+
+      // send to motion worker first (before transferring to main worker)
+      if (now - lastMotionFrameTime > MOTION_SAMPLE_INTERVAL) {
+        lastMotionFrameTime = now
+        try {
+          const motionFrame = new VideoFrame(frame)
+          motionWorker.postMessage({
+            type: 'frame',
+            frame: motionFrame,
+            personBox: window._lastPersonBox
+          }, [motionFrame])
+        } catch(e) {
+          console.warn('motion frame error:', e)
+        }
+      }
+
+      // then transfer original to main worker
+      worker.postMessage(
+        { type: "frame", frame, timestamp: ts },
+        [frame]
+      )
+    }
+  }
+
+  frameLoop();
+}
+
+start().catch(err => {
+  setStatus('error', "Camera error: " + err.message);
+});
+</script>
+</body>
+</html>

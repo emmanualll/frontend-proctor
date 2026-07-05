@@ -29,6 +29,26 @@ let filteredMask   = null;
 let validMask      = null;
 let morphScratch   = null; // scratch for morphology
 
+// ─── JPEG encode helper (moved here from candidate.html) ──────────────────
+// candidate.html used to receive raw ImageBitmaps and synchronously encode
+// them to base64 JPEG on the main thread via canvas.toDataURL — doing that
+// right when a motion event fires could cause a visible frame-drop blip.
+// Encoding here instead keeps that work entirely off the main thread.
+// Same JPEG quality (0.7) as the code it replaces.
+function imageDataToDataURL(imgData) {
+  const canvas = new OffscreenCanvas(imgData.width, imgData.height);
+  const ctx = canvas.getContext('2d');
+  ctx.putImageData(imgData, 0, 0);
+  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.7 }).then(blob => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  });
+}
+
 // ─── Entry point ──────────────────────────────────────────────────────────────
 
 self.onmessage = async (e) => {
@@ -43,8 +63,8 @@ self.onmessage = async (e) => {
     try {
       const result = await processFrame(msg.frame, msg.personBox ?? null);
       if (result !== null && result.motionDetected) {
-        // Transfer bitmaps to avoid copying — they're neutered after postMessage
-        self.postMessage({ type: 'motion', ...result }, [result.beforeBitmap, result.afterBitmap, result.diffBitmap]);      }
+        self.postMessage({ type: 'motion', ...result });
+      }
     } catch (err) {
       console.error('[motion-worker]', err);
     } finally {
@@ -121,14 +141,30 @@ console.log('diffSum after frameDiff:', diffSum, 'changedPx after components:', 
   const motionPresent = changedPixels > MIN_BLOB_AREA && motionRatio > MIN_MOTION_RATIO;
   const motionDetected = motionPresent && shouldAlertForZones(activeZones);
 
+  // Phases 8-9 (diff render + JPEG encode) are the most expensive part of
+  // this function, and their output is only ever used by the caller when
+  // motionDetected is true (self.onmessage only posts a message in that
+  // case — see below). Skip the work entirely otherwise instead of
+  // computing images that get thrown away.
+  if (!motionDetected) {
+    return {
+      motionDetected: false,
+      motionRatio: Math.round(motionRatio * 1e6) / 1e6,
+      changedPx: changedPixels,
+      activeZones: activeZones.map(name => ({ name })),
+      isFlash: false,
+      flashZones: [],
+    };
+  }
+
   // ── Phase 8: render diff image ───────────────────────────────────────────────
   const diffImageData = renderDiff(rgba, validMask, width, height);
 
-  // ── Phase 9: produce ImageBitmaps (no JPEG — drawn directly to canvas) ───────
+  // ── Phase 9: encode before/after/diff to base64 JPEG here in the worker ──────
   const [beforeBitmap, afterBitmap, diffBitmap] = await Promise.all([
-    createImageBitmap(new ImageData(new Uint8ClampedArray(priorData), priorWidth, priorHeight)),
-    createImageBitmap(new ImageData(rgba, width, height)),
-    createImageBitmap(diffImageData),
+    imageDataToDataURL(new ImageData(new Uint8ClampedArray(priorData), priorWidth, priorHeight)),
+    imageDataToDataURL(new ImageData(new Uint8ClampedArray(rgba), width, height)),
+    imageDataToDataURL(diffImageData),
   ]);
 
   return {

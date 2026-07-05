@@ -16,29 +16,57 @@ const RISK_ACCUMULATE_RATE = 0.35       // fraction of windowScore pulled in per
 const RISK_DECAY_HALF_LIFE_MS = 3000    // risk halves every 3s once signal clears
 let activeIncidentId = null
 
-// ─── Session flag collector (End Session export) ──────────────
-// Accumulates every flag fired, including resolved ones, for xlsx export.
-window._sessionFlags = []
-
-window._collectFlag = function(msg) {
-  if (!msg) return
-  window._sessionFlags.push({
-    raw: msg,
-    collectedAt: Date.now(),
-    resolved: false,
-    resolvedAt: null
-  })
-}
-
-window._markFlagResolved = function(id) {
-  const entry = window._sessionFlags.find(f => String(f.raw.id) === String(id))
-  if (entry) {
-    entry.resolved = true
-    entry.resolvedAt = Date.now()
+// ─── Candidate → proctor relay ─────────────────────────────────
+// All former DOM-rendering calls (setBeliefBar, setPill, createIncidentCard,
+// addFlag, removeFlag, closeIncidentCard, updateRiskTimeline, etc.) are
+// redirected here instead of touching the DOM. window.sendToProctor is
+// wired up by candidate.html once the WebSocket connection is ready; it
+// already handles queuing/buffering if the socket isn't open yet, so this
+// module doesn't need to know about connection state at all.
+function sendToProctor(type, payload) {
+  if (typeof window.sendToProctor === 'function') {
+    // payload may itself carry a "type" field (e.g. gaze-worker's raw
+    // eyeAlert message has type: 'eyeAlert') — strip it so it can't
+    // clobber the outer wire-protocol type we're setting here.
+    const { type: _ignored, ...rest } = payload || {}
+    window.sendToProctor({ type, ...rest })
   }
 }
-// ─────────────────────────────────────────────────────────────
 
+// A single shared canvas used to convert ImageBitmap proof frames into a
+// base64 JPEG string before they go over the wire — ImageBitmap objects
+// cannot be structured-cloned through a WebSocket. Every code path that
+// attaches a "proof" field to an outgoing message must route through
+// bitmapToDataURL so the conversion happens exactly one way, consistently.
+let _proofCanvas = null
+let _proofCtx = null
+function bitmapToDataURL(bitmap) {
+  if (!bitmap) return null
+  if (!_proofCanvas) {
+    _proofCanvas = document.createElement('canvas')
+    _proofCtx = _proofCanvas.getContext('2d')
+  }
+  _proofCanvas.width = bitmap.width
+  _proofCanvas.height = bitmap.height
+  _proofCtx.drawImage(bitmap, 0, 0)
+  const dataUrl = _proofCanvas.toDataURL('image/jpeg', 0.7)
+  // The bitmap has now been drawn to canvas; the caller is responsible for
+  // closing it if it owns the bitmap's lifecycle (mirrors existing
+  // msg.proof.close() behavior from the old addFlag()).
+  return dataUrl
+}
+
+// Converts every ImageBitmap found on well-known proof-bearing fields of an
+// incident-like object into a base64 string, returning a shallow copy safe
+// to JSON.stringify and send over the WebSocket.
+function serializeIncidentForWire(incident) {
+  if (!incident) return incident
+  const out = { ...incident }
+  if (out.proof && typeof out.proof.close === 'function') {
+    out.proof = bitmapToDataURL(out.proof)
+  }
+  return out
+}
 
 let consecutiveHighTicks = 0
 let consecutiveLowTicks = 0
@@ -57,6 +85,9 @@ let conditionDurations = {
   personAbsent: 0,
   multiPerson: 0
 }
+let phoneVisibleStreakStart = null
+let personAbsentStreakStart = null
+let multiPersonStreakStart = null
 
 // ─── Face centroid position tracking ─────────────────────────
 let faceCentroidHistory = []
@@ -80,68 +111,39 @@ const SCORE_INTERVAL_MS = 5000
 let activeBehavioralFlag = false
 let lastBehavioralFlagId = null
 
+// ─── Person-absent thresholds — single source of truth ──────────────
+// scoreWindow/buildReasons/generateFlagContext/getIncidentName previously
+// each hardcoded their own ratio (0.5, 0.5, 0.5, 0.3), so the risk score,
+// the human-readable reason, the incident description, and the incident
+// name could each independently disagree about whether "absent" applied
+// in the same tick. This is mirrored by proctor.html's syncScoreExplainer
+// (score-person calc) — update both if these change.
+const PERSON_ABSENT_RATIO_HIGH = 0.5   // sustained absence — full score weight, reason text, incident name
+const PERSON_ABSENT_RATIO_LOW  = 0.2   // partial absence — reduced score weight only
+
+
 // ─── Eye tracking ─────────────────────────────────────────────
 let eyeTrackingEnabled = true
 export function setEyeTracking(enabled) { eyeTrackingEnabled = enabled }
 
 export function updateEyeAlerts(msg) {
-  console.log('updateEyeAlerts called, eyeTrackingEnabled =', eyeTrackingEnabled, msg)
+  //console.log('updateEyeAlerts called, eyeTrackingEnabled =', eyeTrackingEnabled, msg)
   if (!eyeTrackingEnabled) return
 
-  const colors = {
-    low:    { bg: '#1e1b4b', border: '#6366f1', text: '#a5b4fc' },
-    medium: { bg: '#451a03', border: '#f59e0b', text: '#fcd34d' },
-    high:   { bg: '#450a0a', border: '#ef4444', text: '#fca5a5' }
-  }
-  const c = colors[msg.severity] || colors.low
-
-  const toast = document.createElement('div')
-  toast.style.cssText = `
-    position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
-    padding:10px 16px; border-radius:8px; font-size:12px;
-    font-family:var(--font-mono); border:1px solid ${c.border};
-    background:${c.bg}; color:${c.text}; z-index:9999;
-    display:flex; align-items:center; gap:8px;
-    animation:slideUp 0.2s ease; pointer-events:none;
-  `
-  toast.innerHTML = `👁 <strong>${msg.count} eye movements</strong> — ${msg.message}`
-  document.body.appendChild(toast)
-  console.log('toast appended', toast)
-  setTimeout(() => toast.remove(), 10000)
+  // msg comes straight from gaze-worker's 'eyeAlert' postMessage:
+  // { type: 'eyeAlert', count, severity, message }
+  sendToProctor('eye_alert', msg)
 }
 
 // ─── Face visibility advisory ────────────────────────────────
-let _faceVisToast = null
+// Tracks last-sent state so we only notify the proctor on actual
+// transitions, matching the old toast's show-once/hide behavior instead
+// of firing on every frame.
+let _lastFaceVisNotice = null // { visible, reason } | null
 
 export function showFaceVisibilityNotice(visible, reason) {
-  if (visible) {
-    if (_faceVisToast) return  // already showing
-    const msg = reason === 'backlit'
-      ? "Your face appears backlit — try moving a light source in front of you."
-      : "We can't see your face clearly — try adjusting your lighting."
-    const toast = document.createElement('div')
-    toast.style.cssText = `
-      position:fixed; top:20px; left:50%; transform:translateX(-50%);
-      padding:10px 36px 10px 16px; border-radius:8px; font-size:12px;
-      font-family:var(--font-mono); border:1px solid #92400e;
-      background:#2a1605; color:#fcd34d; z-index:9999;
-      display:flex; align-items:center; gap:8px;
-      animation:slideUp 0.2s ease;
-    `
-    toast.innerHTML = `💡 ${msg}`
-    const close = document.createElement('button')
-    close.style.cssText = `
-      position:absolute; top:6px; right:8px; background:none; border:none;
-      color:#fcd34d; font-size:14px; cursor:pointer; line-height:1; padding:0;
-    `
-    close.textContent = '×'
-    close.onclick = () => { toast.remove(); _faceVisToast = null }
-    toast.appendChild(close)
-    document.body.appendChild(toast)
-    _faceVisToast = toast
-  } else {
-    if (_faceVisToast) { _faceVisToast.remove(); _faceVisToast = null }
-  }
+  // Face-not-visible notification disabled — intentionally a no-op.
+  return
 }
 
 // ─── Gaze flag state ─────────────────────────────────────────
@@ -163,6 +165,7 @@ const categoryTicks = {}
 const lastCategoryCloseTime = {}
 
 function evaluateIncident(category, incident) {
+  console.log("evaluateIncident", category, incident)
   const now = Date.now()
   const t = categoryTicks[category] || (categoryTicks[category] = { hitTicks: 0, clearTicks: 0 })
 
@@ -172,11 +175,20 @@ function evaluateIncident(category, incident) {
     const cooldownPassed = now - (lastCategoryCloseTime[category] || 0) > CATEGORY_COOLDOWN_MS
     const alreadyActive = !!activeIncidents[category]
     if (!alreadyActive && t.hitTicks >= CATEGORY_CONFIRM_TICKS && cooldownPassed) {
-      triggerIncident(incident)
+      triggerIncident(category, incident)
     }
   } else {
     t.clearTicks++
-    t.hitTicks = 0
+    // Leaky bucket: raw per-frame detections (phone/multi-person) flicker
+    // frame to frame far more than a sustained gaze-away streak does, so a
+    // single missed frame used to wipe hitTicks to 0 and the "8 in a row"
+    // requirement was almost never met for those signals even when the
+    // condition was genuinely present most of the time. Only start
+    // bleeding progress once a miss repeats; resolving an already-active
+    // incident still works exactly as before.
+    if (t.clearTicks > 1) {
+      t.hitTicks = Math.max(0, t.hitTicks - 1)
+    }
     if (activeIncidents[category] && t.clearTicks >= CATEGORY_CONFIRM_TICKS) {
       resolveIncident(category)
       lastCategoryCloseTime[category] = now
@@ -191,8 +203,8 @@ export function scoreWindow() {
   let score = 0
 
   const absentRatio = signals.faceAbsentCount / total
-  if (absentRatio > 0.5) score += 40
-  else if (absentRatio > 0.2) score += 20
+  if (absentRatio > PERSON_ABSENT_RATIO_HIGH) score += 40
+  else if (absentRatio > PERSON_ABSENT_RATIO_LOW) score += 20
 
   if (signals.multipleFacesCount > 2) score += 35
 
@@ -224,7 +236,7 @@ export function buildReasons() {
   const total = signals.framesAnalyzed
   if (total === 0) return reasons
   const absentRatio = signals.faceAbsentCount / total
-  if (absentRatio > 0.5)
+  if (absentRatio > PERSON_ABSENT_RATIO_HIGH)
     reasons.push(`Face absent in ${Math.round(absentRatio * 100)}% of frames`)
   if (signals.multipleFacesCount > 2)
     reasons.push(`Multiple faces detected ${signals.multipleFacesCount} times`)
@@ -272,7 +284,7 @@ function updateFacePosition(faceX, faceY) {
         x: medianVal(faceCentroidHistory.map(p => p.x)),
         y: medianVal(faceCentroidHistory.map(p => p.y))
       }
-      console.log('[position] home position set', homePosition)
+      //console.log('[position] home position set', homePosition)
     }
     return
   }
@@ -320,35 +332,43 @@ function classifyGazeAway(gaze) {
   return null
 }
 
-function triggerIncident(incident) {
-  const prev = activeIncidents[incident.category]
+function triggerIncident(category, incident) {
+  // Use the category evaluateIncident is tracking, not incident.category —
+  // phone/device incidents come straight from worker.js and if that
+  // object's category field is ever missing or spelled differently, keying
+  // off it here would silently stash the entry under the wrong (or
+  // undefined) key, so alreadyActive/resolve checks elsewhere would never
+  // find it again and the incident could never be tracked or closed.
+  const prev = activeIncidents[category]
   if (prev) {
     if (prev.severity === incident.severity) return
-    resolveIncident(incident.category)
+    resolveIncident(category)
   }
-
-  const otherActive = Object.keys(activeIncidents).filter(c => c !== incident.category)
+  const otherActive = Object.keys(activeIncidents)
   const correlated = otherActive.length > 0
   const severity = correlated ? 'HIGH' : incident.severity
   const explanation = correlated
     ? `${incident.explanation} — overlapping with ${otherActive.join(', ')}`
     : incident.explanation
-
-  const id = Date.now()
-  activeIncidents[incident.category] = { id, severity }
-
-  const list = document.getElementById('incidents-list')
-  const empty = document.getElementById('empty-state')
-  if (empty) empty.remove()
-
+  const id = nextIncidentId()
+  // baseSeverity/baseExplanation are what this incident would be on its own,
+  // with nothing else overlapping — reconcileCorrelations() falls back to
+  // these when a correlated sibling later resolves, or bumps a sibling up
+  // to match when a new overlapping incident opens.
+  activeIncidents[category] = {
+    id, severity, correlated,
+    baseSeverity: incident.severity,
+    baseExplanation: incident.explanation,
+    confidence: incident.confidence
+  }
   const msg = {
     id,
-    category: incident.category,
+    category,
     severity,
     confidence: incident.confidence,
     explanation,
-    name: incident.category.toLowerCase(),
-    flagType: incident.category,
+    name: category.toLowerCase(),
+    flagType: category,
     description: explanation,
     correlated,
     startTime: suspicionStartTime || window.realTime(),
@@ -356,40 +376,72 @@ function triggerIncident(incident) {
     belief: incident.confidence,
     proof: typeof window.captureProof === 'function' ? window.captureProof() : null
   }
-
-  const card = window.createIncidentCard(msg, true)
-  list.insertBefore(card, list.firstChild)
-  window.addFlag(msg)
-  if (typeof window.updateRiskTimeline === 'function') window.updateRiskTimeline(currentRisk, msg)
+  sendToProctor('incident_open', { incident: serializeIncidentForWire(msg) })
+  if (msg.proof && typeof msg.proof.close === 'function') msg.proof.close()
+  reconcileCorrelations()
 }
 
 function resolveIncident(category) {
   const active = activeIncidents[category]
   if (!active) return
-  const card = document.getElementById(`card-${active.id}`)
-  if (card) {
-    window.closeIncidentCard(card, {
-      id: active.id,
-      startedAt: suspicionStartTime || window.realTime(),
-      timestamp: window.realTime(),
-      belief: currentRisk / 100,
-      proof: null
-    })
-  }
-  window.removeFlag(active.id)
+  sendToProctor('incident_close', {
+    id: active.id,
+    startedAt: suspicionStartTime || window.realTime(),
+    timestamp: window.realTime(),
+    belief: currentRisk / 100
+  })
   delete activeIncidents[category]
+  reconcileCorrelations()
 }
 
+// Re-derives correlated/severity for every still-open incident whenever
+// the active set changes, instead of only ever computing it once at
+// creation. Symmetric: if two incidents overlap, both get bumped; when
+// one resolves, any remaining incident whose correlation depended on it
+// drops back to its own baseSeverity.
+function reconcileCorrelations() {
+  const categories = Object.keys(activeIncidents)
+  for (const category of categories) {
+    const entry = activeIncidents[category]
+    const stillCorrelated = categories.length > 1
+    if (stillCorrelated === entry.correlated) continue
+
+    const severity = stillCorrelated ? 'HIGH' : entry.baseSeverity
+    const explanation = stillCorrelated
+      ? `${entry.baseExplanation} — overlapping with ${categories.filter(c => c !== category).join(', ')}`
+      : entry.baseExplanation
+
+    entry.severity = severity
+    entry.correlated = stillCorrelated
+
+    sendToProctor('incident_update', {
+      id: entry.id,
+      severity,
+      correlated: stillCorrelated,
+      description: explanation,
+      belief: entry.confidence
+    })
+  }
+}
+
+let _incidentSeq = 0
+function nextIncidentId() {
+  // Date.now() alone collides when multiple incidents open in the same
+  // synchronous pass (evaluateIncident runs PHONE/DEVICE/MULTI/PRESENCE
+  // back-to-back on one frame). proctor.html sorts history by `b.id - a.id`,
+  // so ids must stay numeric — fold a counter into the low digits rather
+  // than switching to a string or UUID.
+  _incidentSeq = (_incidentSeq + 1) % 1000
+  return Date.now() * 1000 + _incidentSeq
+}
+
+
 function triggerPositionFlag(context) {
-  const flagId = Date.now()
+  const flagId = nextIncidentId()
   activePositionFlag = true
   lastPositionFlagId = flagId
   lastPositionFlagTime = flagId
   positionClearStartedAt = null
-
-  const list = document.getElementById('incidents-list')
-  const empty = document.getElementById('empty-state')
-  if (empty) empty.remove()
 
   const msg = {
     id: flagId,
@@ -405,27 +457,18 @@ function triggerPositionFlag(context) {
     severity: context.severity
   }
 
-  const card = window.createIncidentCard(msg, true)
-  list.insertBefore(card, list.firstChild)
-  window.addFlag(msg)
-  document.getElementById('incident-count').textContent = ++window._incidentCount || 1
-  document.getElementById('incident-count').style.display = 'inline'
+  sendToProctor('incident_open', { incident: serializeIncidentForWire(msg) })
 }
 
 function resolvePositionFlag() {
   const id = lastPositionFlagId
   if (!id) return
-  const card = document.getElementById(`card-${id}`)
-  if (card) {
-    window.closeIncidentCard(card, {
-      id,
-      startedAt: suspicionStartTime || window.realTime(),
-      timestamp: window.realTime(),
-      belief: currentRisk / 100,
-      proof: null
-    })
-  }
-  window.removeFlag(id)
+  sendToProctor('incident_close', {
+    id,
+    startedAt: suspicionStartTime || window.realTime(),
+    timestamp: window.realTime(),
+    belief: currentRisk / 100
+  })
   activePositionFlag = false
   positionClearStartedAt = null
   lastPositionFlagId = null
@@ -437,7 +480,7 @@ function generateFlagContext() {
   const phoneRatio = signals.phoneDetectedCount / total
   const deviceRatio = signals.deviceDetectedCount / total
 
-  if (phoneRatio > 0.3 && absentRatio > 0.3) {
+  if (phoneRatio > 0.3 && absentRatio > PERSON_ABSENT_RATIO_HIGH) {
     return {
       type: "CRITICAL", emoji: "🔴", severity: "HIGH",
       description: `Phone detected${lastPhoneZone ? " at " + lastPhoneZone : ""} while candidate absent — correlated threat`,
@@ -484,7 +527,7 @@ if (signals.multipleFacesCount > 2 && deviceRatio > 0.3) {
       correlated: false
     }
   }
-  if (absentRatio > 0.5) {
+  if (absentRatio > PERSON_ABSENT_RATIO_HIGH) {
     return {
       type: "PRESENCE", emoji: "🟡", severity: "MEDIUM",
       description: `Candidate absent from frame for ${conditionDurations.personAbsent} seconds`,
@@ -525,13 +568,9 @@ export function checkForFlag() {
 
   const anyCategoryActive = Object.keys(activeIncidents).length > 0
   if (consecutiveHighTicks >= CONFIRMATION_TICKS && cooldownPassed && !activeIncidentId && !anyCategoryActive) {
-    activeIncidentId = Date.now()
+    activeIncidentId = nextIncidentId()
     const context = generateFlagContext()
     incidentStartTime = performance.now() * 1000
-
-    const list = document.getElementById("incidents-list")
-    const empty = document.getElementById("empty-state")
-    if (empty) empty.remove()
 
     const msg = {
       id: activeIncidentId,
@@ -547,24 +586,18 @@ export function checkForFlag() {
       severity: context.severity
     }
 
-    const card = window.createIncidentCard(msg, true)
-    list.insertBefore(card, list.firstChild)
-    window.addFlag(msg)
-    if (typeof window.updateRiskTimeline === 'function') window.updateRiskTimeline(currentRisk, msg)
-    document.getElementById("incident-count").textContent = ++window._incidentCount || 1
-    document.getElementById("incident-count").style.display = "inline"
+    sendToProctor('incident_open', { incident: serializeIncidentForWire(msg) })
+    if (msg.proof && typeof msg.proof.close === 'function') msg.proof.close()
   } else if (consecutiveLowTicks >= CONFIRMATION_TICKS && activeIncidentId && !activeBehavioralFlag) {
-    const card = document.getElementById(`card-${activeIncidentId}`)
-    if (card) {
-      window.closeIncidentCard(card, {
-        id: activeIncidentId,
-        startedAt: suspicionStartTime || window.realTime(),
-        timestamp: lastSuspiciousTime || window.realTime(),
-        belief: currentRisk / 100,
-        proof: typeof window.captureProof === 'function' ? window.captureProof() : null,
-      })
-      window.removeFlag(activeIncidentId)
-    }
+    const closeProof = typeof window.captureProof === 'function' ? window.captureProof() : null
+    sendToProctor('incident_close', {
+      id: activeIncidentId,
+      startedAt: suspicionStartTime || window.realTime(),
+      timestamp: lastSuspiciousTime || window.realTime(),
+      belief: currentRisk / 100,
+      proof: closeProof ? bitmapToDataURL(closeProof) : null
+    })
+    if (closeProof && typeof closeProof.close === 'function') closeProof.close()
     activeIncidentId = null
     lastIncidentCloseTime = now
   }
@@ -577,9 +610,13 @@ export function updateSignals(results, phoneRawConf = 0, phoneZone = null, perso
 const extraPersonActive = rawPersonCount > 1 || results.some(r => r.condition === 'EXTRA_PERSON' && r.state !== 'OK')
 const anyPersonDetected = rawPersonCount >= 1  
 const phoneActive = phoneRawConf > 0.35
+// Single definition of "genuinely absent" (not just occluded by a phone,
+// a second person, or a stale detection) — reused below for absentIncident
+// instead of re-typing the same three-way guard a second time.
+const personGenuinelyAbsent = !extraPersonActive && !phoneActive && !anyPersonDetected
 
 results.forEach(r => {
-  if (r.condition === 'PERSON_MISSING' && r.state !== 'OK' && !extraPersonActive && !phoneActive && !anyPersonDetected) signals.faceAbsentCount++
+  if (r.condition === 'PERSON_MISSING' && r.state !== 'OK' && personGenuinelyAbsent) signals.faceAbsentCount++
   if (r.condition === 'EXTRA_PERSON' && r.state !== 'OK') signals.multipleFacesCount++
   if (r.condition === 'GAZE_AWAY' && r.state === 'AWAY') signals.gazeAwayCount++
 })
@@ -594,19 +631,38 @@ if (deviceRawConf > 0.35) signals.deviceDetectedCount++
   if (deviceClass) lastDeviceClass = deviceClass
 
 
-  if (signals.phoneDetectedCount > 0) conditionDurations.phoneVisible += (samplingInterval / 1000)
-  else conditionDurations.phoneVisible = 0
+  const nowMs = Date.now()
 
-  if (signals.faceAbsentCount > 0) conditionDurations.personAbsent += (samplingInterval / 1000)
-  else conditionDurations.personAbsent = 0
+  if (phoneActive) {
+    if (!phoneVisibleStreakStart) phoneVisibleStreakStart = nowMs
+    conditionDurations.phoneVisible = Math.round((nowMs - phoneVisibleStreakStart) / 1000)
+  } else {
+    phoneVisibleStreakStart = null
+    conditionDurations.phoneVisible = 0
+  }
 
-  if (signals.multipleFacesCount > 0) conditionDurations.multiPerson += (samplingInterval / 1000)
-  else conditionDurations.multiPerson = 0
+  const personAbsentThisFrame = personGenuinelyAbsent &&
+    results.some(r => r.condition === 'PERSON_MISSING' && r.state !== 'OK')
+  if (personAbsentThisFrame) {
+    if (!personAbsentStreakStart) personAbsentStreakStart = nowMs
+    conditionDurations.personAbsent = Math.round((nowMs - personAbsentStreakStart) / 1000)
+  } else {
+    personAbsentStreakStart = null
+    conditionDurations.personAbsent = 0
+  }
+
+  if (extraPersonActive) {
+    if (!multiPersonStreakStart) multiPersonStreakStart = nowMs
+    conditionDurations.multiPerson = Math.round((nowMs - multiPersonStreakStart) / 1000)
+  } else {
+    multiPersonStreakStart = null
+    conditionDurations.multiPerson = 0
+  }
 const multiIncident = rawPersonCount > 1
     ? { category: 'MULTI', severity: 'MEDIUM', confidence: Math.min(1, (rawPersonCount - 1) * 0.5),
         explanation: `${rawPersonCount} persons detected in frame` }
     : null
-  const absentIncident = (results.some(r => r.condition === 'PERSON_MISSING' && r.state === 'RED') && !extraPersonActive && !phoneActive && !anyPersonDetected)
+  const absentIncident = (results.some(r => r.condition === 'PERSON_MISSING' && r.state === 'RED') && personGenuinelyAbsent)
     ? { category: 'PRESENCE', severity: 'MEDIUM', confidence: 0.8,
         explanation: 'Candidate not visible in frame' }
     : null
@@ -620,13 +676,13 @@ const multiIncident = rawPersonCount > 1
     signals.multipleFacesCount > 0
   if (isSuspicious) lastSuspiciousTime = window.realTime()
 
-  window.setBeliefBar('bar-person', 'val-person', signals.faceAbsentCount / total)
-  window.setBeliefBar('bar-multi', 'val-multi', signals.multipleFacesCount / total)
-  window.setBeliefBar('bar-phone', 'val-phone', signals.phoneDetectedCount / total)
-  window.setBeliefBar('bar-device', 'val-device', signals.deviceDetectedCount / total)
-  window.setPill('pill-person', signals.faceAbsentCount / total > 0.3)
-  window.setPill('pill-multi', signals.multipleFacesCount > 0)
-  window.setPill('pill-phone', signals.phoneDetectedCount / total > 0.1)
+  sendToProctor('belief_update', { id: 'bar-person', value: signals.faceAbsentCount / total })
+  sendToProctor('belief_update', { id: 'bar-multi', value: signals.multipleFacesCount / total })
+  sendToProctor('belief_update', { id: 'bar-phone', value: signals.phoneDetectedCount / total })
+  sendToProctor('belief_update', { id: 'bar-device', value: signals.deviceDetectedCount / total })
+  sendToProctor('pill_update', { id: 'pill-person', active: signals.faceAbsentCount / total > 0.3 })
+  sendToProctor('pill_update', { id: 'pill-multi', active: signals.multipleFacesCount > 0 })
+  sendToProctor('pill_update', { id: 'pill-phone', active: signals.phoneDetectedCount / total > 0.1 })
   //console.log("signals:", JSON.stringify(signals), "risk:", currentRisk)
 }
 
@@ -653,9 +709,7 @@ export function updateRiskScore(windowScore) {
   }
 
   currentRisk = Math.round(currentRisk)
-  if (typeof window.updateRiskTimeline === 'function') {
-    window.updateRiskTimeline(currentRisk, null);
-  }
+  sendToProctor('risk_update', { risk: currentRisk })
 
   if (currentRisk >= 30 && !suspicionStartTime) {
     suspicionStartTime = window.realTime()
@@ -667,7 +721,7 @@ export function updateRiskScore(windowScore) {
 
 export function getIncidentName() {
   const total = signals.framesAnalyzed || 1
-  if (signals.faceAbsentCount / total > 0.3) return "no_person_visible"
+  if (signals.faceAbsentCount / total > PERSON_ABSENT_RATIO_HIGH) return "no_person_visible"
   if (signals.phoneDetectedCount / total > 0.1) return "cell_phone_visible"
   if (signals.multipleFacesCount > 2) return "multiple_persons"
   return "no_person_visible"
@@ -679,10 +733,6 @@ export function triggerBehavioralFlag(context) {
   incidentStartTime = performance.now() * 1000
   activeBehavioralFlag = true
   lastBehavioralFlagId = activeIncidentId
-
-  const list = document.getElementById("incidents-list")
-  const empty = document.getElementById("empty-state")
-  if (empty) empty.remove()
 
   const msg = {
     id: activeIncidentId,
@@ -698,29 +748,25 @@ export function triggerBehavioralFlag(context) {
     severity: context.severity
   }
 
-  const card = window.createIncidentCard(msg, true)
-  list.insertBefore(card, list.firstChild)
-  window.addFlag(msg)
+  sendToProctor('incident_open', { incident: serializeIncidentForWire(msg) })
 }
 
 // in risk-engine.js, near your other UI helpers
 function updateGazeUI(gaze) {
-  console.log('gaze state:', gaze.state, 'score:', gaze.score)
+  //console.log('gaze state:', gaze.state, 'score:', gaze.score)
   const belief = Math.max(0, Math.min(1, (typeof gaze.score === 'number' ? gaze.score : 0) / 100));
-
-  window.setBeliefBar('bar-gaze', 'val-gaze', belief);
-
-  const pill = document.getElementById('gaze-state-pill');
-  if (pill) {
-    const state =
-  gaze.state === 'absent' ? 'Absent' :
-  gaze.state === 'away' ? 'Away' :
-  gaze.state === 'glancing' ? 'Glancing' :
-  gaze.state === 'unstable' ? 'Unstable' : 'Focused';
-pill.classList.toggle('away', gaze.state === 'away' || gaze.state === 'absent');
-pill.classList.toggle('glancing', gaze.state === 'glancing' || gaze.state === 'unstable');
-pill.textContent = state;
-  }
+  sendToProctor('belief_update', { id: 'bar-gaze', value: belief })
+  // Full gaze_update carries the richer state the proctor UI needs
+  // (state label, event counts, face position) beyond just the belief bar.
+  sendToProctor('gaze_update', {
+    state: gaze.state,
+    score: gaze.score,
+    awayEventCount: gaze.awayEventCount,
+    awayDuration60: gaze.awayDuration60,
+    oscillations30: gaze.oscillations30,
+    faceX: gaze.faceX,
+    faceY: gaze.faceY
+  })
 }
 
 export function updateGazeSignals(gaze) {
@@ -795,10 +841,6 @@ function triggerGazeFlag(context) {
   lastGazeFlagTime = flagId
   gazeClearStartedAt = null
 
-  const list = document.getElementById('incidents-list')
-  const empty = document.getElementById('empty-state')
-  if (empty) empty.remove()
-
   const msg = {
     id: flagId,
     name: 'gaze_anomaly',
@@ -812,28 +854,20 @@ function triggerGazeFlag(context) {
     proof: null,
     severity: context.severity
   }
+  console.log("🔥 INCIDENT OPEN", msg)
 
-  const card = window.createIncidentCard(msg, true)
-  list.insertBefore(card, list.firstChild)
-  window.addFlag(msg)
-  document.getElementById('incident-count').textContent = ++window._incidentCount || 1
-  document.getElementById('incident-count').style.display = 'inline'
+  sendToProctor('incident_open', { incident: serializeIncidentForWire(msg) })
 }
 
 function resolveGazeFlag() {
   const id = lastGazeFlagId
   if (!id) return
-  const card = document.getElementById(`card-${id}`)
-  if (card) {
-    window.closeIncidentCard(card, {
-      id,
-      startedAt: suspicionStartTime || window.realTime(),
-      timestamp: window.realTime(),
-      belief: currentRisk / 100,
-      proof: null
-    })
-  }
-  window.removeFlag(id)
+  sendToProctor('incident_close', {
+    id,
+    startedAt: suspicionStartTime || window.realTime(),
+    timestamp: window.realTime(),
+    belief: currentRisk / 100
+  })
   activeGazeFlag = false
   gazeClearStartedAt = null
   lastGazeFlagId = null
@@ -842,17 +876,12 @@ function resolveGazeFlag() {
 function resolveBehavioralFlag() {
   const id = lastBehavioralFlagId
   if (!id) return
-  const card = document.getElementById(`card-${id}`)
-  if (card) {
-    window.closeIncidentCard(card, {
-      id,
-      startedAt: suspicionStartTime || window.realTime(),
-      timestamp: window.realTime(),
-      belief: currentRisk / 100,
-      proof: null
-    })
-  }
-  window.removeFlag(id)
+  sendToProctor('incident_close', {
+    id,
+    startedAt: suspicionStartTime || window.realTime(),
+    timestamp: window.realTime(),
+    belief: currentRisk / 100
+  })
   activeBehavioralFlag = false
   behavioralClearStartedAt = null
   activeIncidentId = null
@@ -888,25 +917,3 @@ window._homePosition = () => homePosition
 window._positionFlag = () => ({ active: activePositionFlag, id: lastPositionFlagId })
 window._lastGazeMsg = () => lastGazeMsg
 window._gazeFlag = () => ({ active: activeGazeFlag, id: lastGazeFlagId })
-
-// ─── Hook collector into addFlag / removeFlag ─────────────────
-// We wait for DOMContentLoaded because window.addFlag is defined
-// by an inline <script> in index.html that runs after this module loads.
-document.addEventListener('DOMContentLoaded', function () {
-  if (typeof window.addFlag === 'function') {
-    const _origAddFlag = window.addFlag
-    window.addFlag = function (msg) {
-      window._collectFlag(msg)
-      return _origAddFlag(msg)
-    }
-  }
-
-  if (typeof window.removeFlag === 'function') {
-    const _origRemoveFlag = window.removeFlag
-    window.removeFlag = function (id) {
-      window._markFlagResolved(id)
-      return _origRemoveFlag(id)
-    }
-  }
-}, { once: true })
-// ─────────────────────────────────────────────────────────────

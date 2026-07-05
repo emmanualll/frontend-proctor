@@ -1,4 +1,3 @@
-
 importScripts("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/ort.min.js");
 
 ort.env.wasm.numThreads = 1;
@@ -471,7 +470,7 @@ const classifyPhone = (dets, imageData) => {
       explanation: 'Phone partially visible at frame edge' }
   }
 
-const screen = getScreenBrightnessState(imageData, best.box)
+const screen = getScreenBrightnessStateCached(imageData, best.box)
   if (screen === 'on') {
     return { category: 'PHONE', severity: 'HIGH', confidence: best.score,
       explanation: 'Phone visible with active screen' }
@@ -495,7 +494,7 @@ const classifyDevice = (dets, imageData) => {
       explanation: `${best.class} visible only at frame edge` }
   }
 
-const screen = getScreenBrightnessState(imageData, best.box)
+const screen = getScreenBrightnessStateCached(imageData, best.box)
   if (screen === 'on') {
     return { category: 'DEVICE', severity: 'HIGH', confidence: best.score,
       explanation: `${best.class} visible with active screen` }
@@ -663,6 +662,20 @@ function getZone(box) {
     
     return zones.join("-")
 }
+// Memoized per-frame: classifyPhone/classifyDevice and onDetectionFrame's
+// own phoneScreenState lookup were independently calling this on the same
+// box, each re-scanning the full 640x640 frame. Same (box) -> same result,
+// so caching is purely a speed win with zero behavior change. Cache is
+// cleared at the top of every onDetectionFrame call (see below).
+let _brightnessCache = new Map();
+function getScreenBrightnessStateCached(imageData, box) {
+    const key = box.x1 + '|' + box.y1 + '|' + box.x2 + '|' + box.y2;
+    if (_brightnessCache.has(key)) return _brightnessCache.get(key);
+    const result = getScreenBrightnessState(imageData, box);
+    _brightnessCache.set(key, result);
+    return result;
+}
+
 function getScreenBrightnessState(imageData, box) {
     const x1 = Math.max(0, Math.floor(box.x1));
     const y1 = Math.max(0, Math.floor(box.y1));
@@ -784,6 +797,7 @@ function getLockedPersonBox(persons) {
 }
 
 function onDetectionFrame(detections, imageData) {
+    _brightnessCache.clear(); // new frame — previous frame's memoized results no longer apply
     const now = performance.now();
     const results = trackers.map(t => ({
         condition: t.name,
@@ -803,6 +817,7 @@ const phoneDet = detections.find(d => d.class === 'cell phone')
     const personZones = persons.map(d => getZone(d.box))
 
     const personBox = getLockedPersonBox(persons)
+    if (personBox) console.log('[bbox]', JSON.stringify({ bw: +(personBox.x2-personBox.x1).toFixed(1), bh: +(personBox.y2-personBox.y1).toFixed(1), wr: +((personBox.x2-personBox.x1)/MODEL_SIZE).toFixed(3), hr: +((personBox.y2-personBox.y1)/MODEL_SIZE).toFixed(3) }))
 
     const overall = results.some(r => r.state === 'RED') ? 'RED'
         : results.some(r => r.state === 'YELLOW') ? 'YELLOW'
@@ -817,7 +832,7 @@ const phoneDet = detections.find(d => d.class === 'cell phone')
     const deviceClass = bestDeviceDet?.class || null
     let phoneScreenState = null;
     if (phoneDet) {
-        phoneScreenState = getScreenBrightnessState(imageData, phoneDet.box);
+        phoneScreenState = getScreenBrightnessStateCached(imageData, phoneDet.box);
     }
     const phoneIncident = classifyPhone(detections, imageData)
     const deviceIncident = classifyDevice(detections, imageData)
