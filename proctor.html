@@ -1697,17 +1697,28 @@ body {
     align-items:stretch;
     gap:16px;
     min-height:0;
+    /* Fixed height for the row itself — without this, neither child has
+       a bounded box to stretch to (a flex row auto-sizes to the tallest
+       child's *content* height), so as more incidents get added to
+       .history-sidebar-list its overflow-y:auto never actually kicks in:
+       the aside just keeps growing, the row grows with it, and the
+       Live Risk Timeline graph below gets pushed further down the page.
+       Locking the row to a fixed height gives both children (and the
+       scrollable list inside the sidebar) a real box to size against. */
+    height:236px;
   }
   .risk-history-row > .risk-card{
     flex:1 1 0;
     width:50%;
     min-width:0;
+    height:100%;
     overflow-y:auto;
   }
   .history-sidebar{
     flex:1 1 0;
     width:50%;
     min-width:0;
+    height:100%;
     display:flex;
     flex-direction:column;
     background:var(--surface);
@@ -1717,7 +1728,9 @@ body {
     /* position:relative + overflow:hidden turns this panel into the
        containing box for .history-preview (position:absolute; inset:0),
        which previously had no positioned ancestor and so expanded to
-       cover the entire .app shell — i.e. the "fullscreen" bug. */
+       cover the entire .app shell — i.e. the "fullscreen" bug. It also
+       guarantees the incident list can never spill out of this fixed
+       box, no matter how many incidents get added. */
     position:relative;
     overflow:hidden;
   }
@@ -1744,7 +1757,7 @@ body {
     .flags-panel{max-height:260px;}
     .risk-history-row{flex-direction:column; height:auto;}
     .risk-history-row > .risk-card,
-    .history-sidebar{ width:100%; }
+    .history-sidebar{ width:100%; height:auto; max-height:236px; }
   }
 
   /* ── Proctor-only additions: connection state, eye-alert toasts,

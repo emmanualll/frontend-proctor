@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>FaceVis Image Test</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #07070f;
+  color: #e8e8f0;
+  font-family: monospace;
+  font-size: 13px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+h1 { color: #818cf8; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; }
+.row { display: flex; gap: 20px; align-items: flex-start; }
+.left { display: flex; flex-direction: column; gap: 12px; width: 520px; flex-shrink: 0; }
+.right { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+
+#canvas-container {
+  position: relative;
+  border: 1px solid #2a2a45;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #111;
+  width: 520px;
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#canvas-container canvas {
+  display: block;
+  max-width: 520px;
+}
+#placeholder {
+  color: #505070;
+  font-size: 12px;
+  padding: 40px;
+  text-align: center;
+}
+
+input[type=file] {
+  color: #818cf8;
+  font-family: monospace;
+  font-size: 12px;
+  cursor: pointer;
+  width: 100%;
+}
+
+.hint {
+  color: #505070;
+  font-size: 11px;
+}
+
+.card {
+  background: #0f0f1a;
+  border: 1px solid #1e1e35;
+  border-radius: 8px;
+  padding: 14px;
+}
+.card h2 { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: #505070; margin-bottom: 10px; }
+
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.metric { background: #07070f; border: 1px solid #1e1e35; border-radius: 6px; padding: 10px; }
+.metric-label { font-size: 9px; text-transform: uppercase; color: #505070; margin-bottom: 4px; }
+.metric-value { font-size: 22px; font-weight: 700; }
+.ok  { color: #22c55e; }
+.bad { color: #ef4444; }
+.warn{ color: #f59e0b; }
+
+.decision {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 6px;
+  border: 1px solid #1e1e35; background: #07070f;
+  margin-top: 8px; font-size: 12px;
+}
+.dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: #505070; flex-shrink: 0;
+}
+.dot.ok  { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.5); }
+.dot.bad { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.5); }
+
+.slider-row {
+  display: grid; grid-template-columns: 130px 1fr 38px;
+  align-items: center; gap: 8px; font-size: 11px; color: #9090b0;
+}
+input[type=range] { accent-color: #6366f1; }
+
+.toast {
+  display: none;
+  padding: 10px 36px 10px 14px;
+  border-radius: 8px; border: 1px solid #92400e;
+  background: #2a1605; color: #fcd34d;
+  font-size: 12px; position: relative;
+}
+.toast.show { display: block; }
+.toast button {
+  position: absolute; top: 6px; right: 8px;
+  background: none; border: none; color: #fcd34d;
+  font-size: 16px; cursor: pointer;
+}
+
+button.action {
+  padding: 8px 16px; border-radius: 6px;
+  border: 1px solid #6366f1; background: #1a1a35;
+  color: #818cf8; font-family: monospace; font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.08em;
+  cursor: pointer;
+}
+button.action:hover { background: #25254a; }
+</style>
+</head>
+<body>
+
+<h1>🔬 FaceVis Image Test</h1>
+
+<div class="row">
+  <div class="left">
+    <input type="file" id="upload" accept="image/*">
+    <span class="hint" id="hint">Upload an image, then draw a box around the person</span>
+
+    <div id="canvas-container">
+      <div id="placeholder">Upload an image to begin</div>
+      <canvas id="c" style="display:none; cursor:crosshair;"></canvas>
+    </div>
+
+    <div class="toast" id="toast">
+      💡 <span id="toast-msg"></span>
+      <button onclick="document.getElementById('toast').classList.remove('show')">×</button>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="card">
+      <h2>Metrics</h2>
+      <div class="grid">
+        <div class="metric"><div class="metric-label">Face Mean Lum</div><div class="metric-value" id="v-face">—</div></div>
+        <div class="metric"><div class="metric-label">BG Mean Lum</div><div class="metric-value" id="v-bg">—</div></div>
+        <div class="metric"><div class="metric-label">Face Variance</div><div class="metric-value" id="v-var">—</div></div>
+        <div class="metric"><div class="metric-label">BG − Face delta</div><div class="metric-value" id="v-delta">—</div></div>
+      </div>
+      <div class="decision">
+        <div class="dot" id="dot"></div>
+        <span id="verdict">Draw a box to analyse</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Condition Flags</h2>
+      <div class="grid">
+        <div class="metric"><div class="metric-label">isDark</div><div class="metric-value" id="f-dark">—</div></div>
+        <div class="metric"><div class="metric-label">isBacklit</div><div class="metric-value" id="f-backlit">—</div></div>
+        <div class="metric"><div class="metric-label">isFlat</div><div class="metric-value" id="f-flat">—</div></div>
+        <div class="metric"><div class="metric-label">Illegible</div><div class="metric-value" id="f-ill">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Thresholds</h2>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div class="slider-row">
+          <span>Dark (faceMean &lt;)</span>
+          <input type="range" id="t-dark" min="10" max="120" value="40">
+          <span id="l-dark">40</span>
+        </div>
+        <div class="slider-row">
+          <span>Backlit (BG-Face &gt;)</span>
+          <input type="range" id="t-backlit" min="10" max="120" value="40">
+          <span id="l-backlit">40</span>
+        </div>
+        <div class="slider-row">
+          <span>Flat (variance &lt;)</span>
+          <input type="range" id="t-var" min="20" max="2000" value="180">
+          <span id="l-var">180</span>
+        </div>
+      </div>
+    </div>
+
+    <button class="action" id="rerun-btn" style="display:none" onclick="runAnalysis()">↻ Re-run with current thresholds</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c')
+const ctx    = canvas.getContext('2d', { willReadFrequently: true })
+
+let img       = null
+let personBox = null   // { x1,y1,x2,y2 } in canvas pixel space
+let dragStart = null
+let dragging  = false
+
+let T_DARK    = 40
+let T_BACKLIT = 40
+let T_VAR     = 180
+
+// ── Sliders ──
+function sl(id, lbl, setter) {
+  const el = document.getElementById(id)
+  el.addEventListener('input', () => {
+    document.getElementById(lbl).textContent = el.value
+    setter(+el.value)
+    if (personBox) runAnalysis()
+  })
+}
+sl('t-dark',    'l-dark',    v => T_DARK    = v)
+sl('t-backlit', 'l-backlit', v => T_BACKLIT = v)
+sl('t-var',     'l-var',     v => T_VAR     = v)
+
+// ── Upload ──
+document.getElementById('upload').addEventListener('change', function(e) {
+  const file = e.target.files[0]
+  if (!file) return
+
+  const reader = new FileReader()
+  reader.onload = function(ev) {
+    const image = new Image()
+    image.onload = function() {
+      img = image
+
+      // Scale to fit 520px wide
+      const MAX = 520
+      const scale = img.width > MAX ? MAX / img.width : 1
+      canvas.width  = Math.round(img.width  * scale)
+      canvas.height = Math.round(img.height * scale)
+
+      // Draw image
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+
+      // Show canvas, hide placeholder
+      document.getElementById('placeholder').style.display = 'none'
+      canvas.style.display = 'block'
+      document.getElementById('canvas-container').style.minHeight = 'unset'
+
+      personBox = null
+      document.getElementById('rerun-btn').style.display = 'none'
+      document.getElementById('hint').textContent = 'Now draw a box around the person (click and drag)'
+      clearResults()
+    }
+    image.src = ev.target.result
+  }
+  reader.readAsDataURL(file)
+})
+
+// ── Mouse drawing ──
+canvas.addEventListener('mousedown', function(e) {
+  if (!img) return
+  dragging  = true
+  dragStart = getXY(e)
+})
+
+window.addEventListener('mousemove', function(e) {
+  if (!dragging) return
+  const cur = getXY(e)
+  redrawImage()
+  // Draw dashed preview box
+  ctx.strokeStyle = 'rgba(99,102,241,0.8)'
+  ctx.lineWidth   = 1.5
+  ctx.setLineDash([5, 3])
+  ctx.strokeRect(dragStart.x, dragStart.y, cur.x - dragStart.x, cur.y - dragStart.y)
+  ctx.setLineDash([])
+})
+
+window.addEventListener('mouseup', function(e) {
+  if (!dragging) return
+  dragging = false
+  const cur = getXY(e)
+
+  const x1 = Math.min(dragStart.x, cur.x)
+  const y1 = Math.min(dragStart.y, cur.y)
+  const x2 = Math.max(dragStart.x, cur.x)
+  const y2 = Math.max(dragStart.y, cur.y)
+
+  if ((x2 - x1) < 8 || (y2 - y1) < 8) {
+    // Too small — ignore
+    redrawImage()
+    return
+  }
+
+  personBox = { x1, y1, x2, y2 }
+  document.getElementById('rerun-btn').style.display = 'block'
+  document.getElementById('hint').textContent = 'Box drawn — analysing…'
+  runAnalysis()
+})
+
+function getXY(e) {
+  const rect   = canvas.getBoundingClientRect()
+  const scaleX = canvas.width  / rect.width
+  const scaleY = canvas.height / rect.height
+  return {
+    x: (e.clientX - rect.left) * scaleX,
+    y: (e.clientY - rect.top)  * scaleY
+  }
+}
+
+function redrawImage() {
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+}
+
+// ── Analysis ──
+function runAnalysis() {
+  if (!img || !personBox) return
+
+  redrawImage()
+
+  const W = canvas.width
+  const H = canvas.height
+  const pb = personBox
+
+  // Face crop = top 50% of person box, inset 18% on left/right to
+  // exclude rim-light/halo bleed at the box edges — mirrors worker.js
+  const bh    = pb.y2 - pb.y1
+  const bw    = pb.x2 - pb.x1
+  const INSET = 0.30
+  const fx1 = Math.max(0,   Math.floor(pb.x1 + bw * INSET))
+  const fy1 = Math.max(0,   Math.floor(pb.y1))
+  const fx2 = Math.min(W-1, Math.ceil(pb.x1 + bw * (1 - INSET)))
+  const fy2 = Math.min(H-1, Math.ceil(pb.y1 + bh * 0.50))
+
+  const imageData = ctx.getImageData(0, 0, W, H)
+  const data      = imageData.data
+
+  // Pass 1: face mean
+  let faceSum = 0, faceCount = 0
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const i   = (py * W + px) * 4
+      const lum = data[i]*0.299 + data[i+1]*0.587 + data[i+2]*0.114
+      faceSum += lum; faceCount++
+    }
+  }
+  const faceMean = faceCount ? faceSum / faceCount : 0
+
+  // Pass 2: variance
+  // Pass 2: variance + brightness histogram
+  let varAcc = 0, darkPixels = 0, brightPixels = 0
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const i   = (py * W + px) * 4
+      const lum = data[i]*0.299 + data[i+1]*0.587 + data[i+2]*0.114
+      const d   = lum - faceMean
+      varAcc   += d * d
+      if (lum < 50) darkPixels++
+      if (lum > 200) brightPixels++
+    }
+  }
+  const variance      = faceCount ? varAcc / faceCount : 0
+  const darkFraction   = faceCount ? darkPixels / faceCount : 0
+  const brightFraction = faceCount ? brightPixels / faceCount : 0
+
+  // BG mean (everything outside person box, sampled every 4px)
+  let bgSum = 0, bgCount = 0
+  for (let py = 0; py < H; py += 4) {
+    for (let px = 0; px < W; px += 4) {
+      if (px >= pb.x1 && px <= pb.x2 && py >= pb.y1 && py <= pb.y2) continue
+      const i   = (py * W + px) * 4
+      const lum = data[i]*0.299 + data[i+1]*0.587 + data[i+2]*0.114
+      bgSum += lum; bgCount++
+    }
+  }
+  const bgMean = bgCount ? bgSum / bgCount : 0
+
+  const isDark    = faceMean < T_DARK
+  const isBacklit = (bgMean - faceMean) > T_BACKLIT
+  const isFlat    = variance < T_VAR
+  const isBimodal = (darkFraction > 0.25 && brightFraction > 0.25) ||
+                     (darkFraction > 0.5 && brightFraction > 0.03 && variance > 1000)
+  const illegible = isDark || (isBacklit && isFlat) || isBimodal
+  console.log('[facevis-test]', {
+    faceMean: faceMean.toFixed(1),
+    bgMean: bgMean.toFixed(1),
+    delta: (bgMean - faceMean).toFixed(1),
+    variance: variance.toFixed(1),
+    darkFraction: darkFraction.toFixed(3),
+    brightFraction: brightFraction.toFixed(3),
+    isDark, isBacklit, isFlat, isBimodal, illegible
+  })
+  const reason    = isBacklit ? 'backlit' : 'low_light'
+  const delta     = bgMean - faceMean
+
+  // ── Update UI ──
+  setVal('v-face',  faceMean.toFixed(1))
+  setVal('v-bg',    bgMean.toFixed(1))
+  setVal('v-var',   variance.toFixed(0))
+  setVal('v-delta', delta.toFixed(1))
+
+  setFlag('f-dark',    isDark,    'warn')
+  setFlag('f-backlit', isBacklit, 'warn')
+  setFlag('f-flat',    isFlat,    'warn')
+  setFlag('f-ill',     illegible, 'bad')
+
+  const dot     = document.getElementById('dot')
+  const verdict = document.getElementById('verdict')
+  if (illegible) {
+    dot.className   = 'dot bad'
+    verdict.textContent = `ILLEGIBLE — ${reason === 'backlit' ? 'backlit silhouette' : 'too dark'}`
+    showToast(reason === 'backlit'
+      ? "Face appears backlit — background much brighter than face."
+      : "Face region too dark to read clearly.")
+  } else {
+    dot.className   = 'dot ok'
+    verdict.textContent = 'Face legible ✓'
+    hideToast()
+  }
+
+  document.getElementById('hint').textContent = 'Done — redraw box to retest, or adjust sliders'
+
+  // ── Draw boxes ──
+  // Person box
+  ctx.strokeStyle = 'rgba(99,102,241,0.7)'
+  ctx.lineWidth   = 1.5
+  ctx.setLineDash([])
+  ctx.strokeRect(pb.x1, pb.y1, pb.x2-pb.x1, pb.y2-pb.y1)
+  ctx.fillStyle = 'rgba(99,102,241,0.6)'
+  ctx.font = '11px monospace'
+  ctx.fillText('person box', pb.x1+4, pb.y1+13)
+
+  // Face crop box
+  const cropColor = illegible ? 'rgba(239,68,68,0.9)' : 'rgba(34,197,94,0.9)'
+  ctx.strokeStyle = cropColor
+  ctx.lineWidth   = 2
+  ctx.strokeRect(fx1, fy1, fx2-fx1, fy2-fy1)
+  ctx.fillStyle = cropColor
+  ctx.font = '11px monospace'
+  const label = illegible
+    ? `⚠ ${reason} var=${variance.toFixed(0)}`
+    : `✓ legible var=${variance.toFixed(0)}`
+  ctx.fillText(label, fx1+2, Math.max(12, fy1-4))
+}
+
+function setVal(id, val) {
+  document.getElementById(id).textContent = val
+}
+
+function setFlag(id, val, trueClass) {
+  const el = document.getElementById(id)
+  el.textContent = val ? 'YES' : 'NO'
+  el.className   = 'metric-value ' + (val ? trueClass : 'ok')
+}
+
+function showToast(msg) {
+  document.getElementById('toast-msg').textContent = msg
+  document.getElementById('toast').classList.add('show')
+}
+
+function hideToast() {
+  document.getElementById('toast').classList.remove('show')
+}
+
+function clearResults() {
+  ['v-face','v-bg','v-var','v-delta','f-dark','f-backlit','f-flat','f-ill'].forEach(id => {
+    const el = document.getElementById(id)
+    el.textContent = '—'
+    el.className = 'metric-value'
+  })
+  document.getElementById('dot').className = 'dot'
+  document.getElementById('verdict').textContent = 'Draw a box to analyse'
+  hideToast()
+}
+</script>
+</body>
+</html>

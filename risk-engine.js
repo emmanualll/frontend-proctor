@@ -284,7 +284,7 @@ function updateFacePosition(faceX, faceY) {
         x: medianVal(faceCentroidHistory.map(p => p.x)),
         y: medianVal(faceCentroidHistory.map(p => p.y))
       }
-      //console.log('[position] home position set', homePosition)
+      console.log('[position] home position set', homePosition)
     }
     return
   }
@@ -321,7 +321,7 @@ function updateFacePosition(faceX, faceY) {
 
 function classifyGazeAway(gaze) {
   const now = Date.now()
-  const isAway = gaze.state === 'away' || gaze.state === 'absent'
+  const isAway = gaze.state === 'away' || gaze.state === 'absent' || gaze.state === 'glancing'
   if (!isAway) { gazeAwayStreakStart = null; return null }
   if (!gazeAwayStreakStart) gazeAwayStreakStart = now
 
@@ -658,9 +658,12 @@ if (deviceRawConf > 0.35) signals.deviceDetectedCount++
     multiPersonStreakStart = null
     conditionDurations.multiPerson = 0
   }
-const multiIncident = rawPersonCount > 1
-    ? { category: 'MULTI', severity: 'MEDIUM', confidence: Math.min(1, (rawPersonCount - 1) * 0.5),
-        explanation: `${rawPersonCount} persons detected in frame` }
+const multiIncident = extraPersonActive
+    ? { category: 'MULTI', severity: 'MEDIUM',
+        confidence: rawPersonCount > 1 ? Math.min(1, (rawPersonCount - 1) * 0.5) : 0.3,
+        explanation: rawPersonCount > 1
+          ? `${rawPersonCount} persons detected in frame`
+          : 'Additional partial person detected in frame' }
     : null
   const absentIncident = (results.some(r => r.condition === 'PERSON_MISSING' && r.state === 'RED') && personGenuinelyAbsent)
     ? { category: 'PRESENCE', severity: 'MEDIUM', confidence: 0.8,
@@ -683,7 +686,7 @@ const multiIncident = rawPersonCount > 1
   sendToProctor('pill_update', { id: 'pill-person', active: signals.faceAbsentCount / total > 0.3 })
   sendToProctor('pill_update', { id: 'pill-multi', active: signals.multipleFacesCount > 0 })
   sendToProctor('pill_update', { id: 'pill-phone', active: signals.phoneDetectedCount / total > 0.1 })
-  //console.log("signals:", JSON.stringify(signals), "risk:", currentRisk)
+  console.log("signals:", JSON.stringify(signals), "risk:", currentRisk)
 }
 
 function accumulateRisk(windowScore, dt) {
@@ -772,15 +775,12 @@ function updateGazeUI(gaze) {
 export function updateGazeSignals(gaze) {
   updateGazeUI(gaze); // add this first
 
-  if (gaze.state === 'away' || gaze.state === 'absent') {
+  if (gaze.state === 'away' || gaze.state === 'absent' || gaze.state === 'glancing') {
     signals.gazeAwayCount++;
-  } else if (gaze.state === 'unstable') {
-    signals.gazeAwayCount += 0.5;
   }
 
   if (typeof gaze.score === 'number') {
     gazeScoreAccum += gaze.score;
-    gazeScoreSamples++;
   }
 
   lastGazeMsg = gaze;

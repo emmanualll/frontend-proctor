@@ -6,6 +6,7 @@ const WARMUP_FRAMES            = 3;
 const MIN_BLOB_AREA            = 1500;
 const MIN_MOTION_RATIO         = 0.01;
 const ZONE_SUPPRESSION_SECONDS = 30;
+const MODEL_SIZE = 640; // must match worker.js MODEL_SIZE — personBox is in this letterboxed space
 
 // ─── Module-level state ───────────────────────────────────────────────────────
 
@@ -252,19 +253,26 @@ async function decodeVideoFrame(vf) {
 
 function buildCandidateMask(personBox, width, height, out) {
   out.fill(255);
+  console.log('personBox:', personBox)
   if (personBox === null) return;
 
   const { x1, y1, x2, y2 } = personBox;
   if (!isFinite(x1) || !isFinite(y1) || !isFinite(x2) || !isFinite(y2)) return;
 
-  let left  = Math.floor(Math.min(x1, x2));
-  let right = Math.ceil(Math.max(x1, x2));
+  const scale = Math.min(MODEL_SIZE / width, MODEL_SIZE / height);
+  const dx = (MODEL_SIZE - width * scale) / 2;
 
-const bboxWidthRatio = (right - left) / width
-const padFactor = bboxWidthRatio > 0.6 ? 0 : bboxWidthRatio > 0.35 ? 0.10 : 0.15
-const padX = Math.floor((right - left) * padFactor)
+  let left  = Math.floor((Math.min(x1, x2) - dx) / scale);
+  let right = Math.ceil((Math.max(x1, x2) - dx) / scale);
+
+  
+  const bboxWidthRatio = (right - left) / width
+  const padFactor = bboxWidthRatio > 0.6 ? 0 : bboxWidthRatio > 0.35 ? 0.10 : 0.15
+  const padX = Math.floor((right - left) * padFactor)
   left  = Math.max(left  - padX, 0);
   right = Math.min(right + padX, width);
+
+  console.log('[mask]', { width, height, left, right, x1, x2 });
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -272,8 +280,6 @@ const padX = Math.floor((right - left) * padFactor)
       out[row + x] = 0;
     }
   }
-
-  
 }
 
 function toGray(rgba, out, n) {

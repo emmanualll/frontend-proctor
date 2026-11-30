@@ -454,7 +454,7 @@ function touchesFrameEdge(box, margin = 10) {
 const classifyPhone = (dets, imageData) => {
   const phoneDets = dets.filter(d => {
     if (d.class !== 'cell phone') return false
-    if (d.score >= CONFIG.HIGH_THRESHOLD) return true
+    if (d.score >= 0.35) return true
     const bw = d.box.x2 - d.box.x1
     const bh = d.box.y2 - d.box.y1
     if (touchesFrameEdge(d.box)) return true
@@ -470,6 +470,11 @@ const classifyPhone = (dets, imageData) => {
       explanation: 'Phone partially visible at frame edge' }
   }
 
+  if (best.score < CONFIG.HIGH_THRESHOLD) {
+    return { category: 'PHONE', severity: 'LOW', confidence: best.score,
+      explanation: 'Phone visible at low confidence' }
+  }
+
 const screen = getScreenBrightnessStateCached(imageData, best.box)
   if (screen === 'on') {
     return { category: 'PHONE', severity: 'HIGH', confidence: best.score,
@@ -481,30 +486,6 @@ const screen = getScreenBrightnessStateCached(imageData, best.box)
   }
   return { category: 'PHONE', severity: 'LOW', confidence: best.score,
     explanation: 'Phone visible with screen off' }
-}
-
-const classifyDevice = (dets, imageData) => {
-  const deviceDets = dets.filter(d => d.class === 'laptop' || d.class === 'tv')
-  if (deviceDets.length === 0) return null
-
-  const best = deviceDets.reduce((a, b) => (b.score > a.score ? b : a))
-
-  if (touchesFrameEdge(best.box)) {
-    return { category: 'DEVICE', severity: 'LOW', confidence: best.score,
-      explanation: `${best.class} visible only at frame edge` }
-  }
-
-const screen = getScreenBrightnessStateCached(imageData, best.box)
-  if (screen === 'on') {
-    return { category: 'DEVICE', severity: 'HIGH', confidence: best.score,
-      explanation: `${best.class} visible with active screen` }
-  }
-  if (screen === 'unclear') {
-    return { category: 'DEVICE', severity: 'MEDIUM', confidence: best.score,
-      explanation: `${best.class} visible — screen state unclear` }
-  }
-  return { category: 'DEVICE', severity: 'LOW', confidence: best.score,
-    explanation: `${best.class} visible with screen off` }
 }
 
 function classifyFaceVisibility(imageData, personBox) {

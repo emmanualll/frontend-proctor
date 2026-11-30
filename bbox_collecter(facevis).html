@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Face Crop Tuner — adaptive vs fixed</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#12151c; --border:#232833; --text:#e6e9ef; --muted:#8b93a3;
+    --cyan:#22d3ee; --yellow:#f59e0b; --green:#22c55e; --red:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    display:flex; height:100vh; overflow:hidden;
+  }
+  #stage{ position:relative; flex:0 0 auto; }
+  video{ display:none; }
+  canvas{ display:block; background:#000; }
+  #sidebar{
+    flex:1 1 auto; overflow-y:auto; padding:16px 18px; border-left:1px solid var(--border);
+    min-width:340px;
+  }
+  h1{ font-size:14px; margin:0 0 4px; color:var(--text); }
+  h2{ font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:18px 0 8px; border-bottom:1px solid var(--border); padding-bottom:4px;}
+  .sub{ font-size:11px; color:var(--muted); margin-bottom:14px; }
+  .row{ display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; }
+  .row label{ flex:0 0 150px; color:var(--muted); }
+  .row input[type=range]{ flex:1; accent-color:var(--cyan); }
+  .row .val{ flex:0 0 54px; text-align:right; color:var(--text); }
+  table{ width:100%; border-collapse:collapse; font-size:12px; margin-bottom:6px; }
+  td{ padding:3px 6px; border-bottom:1px solid var(--border); }
+  td.k{ color:var(--muted); }
+  td.v{ text-align:right; font-variant-numeric:tabular-nums; }
+  .badge{ display:inline-block; padding:1px 7px; border-radius:10px; font-size:10px; font-weight:600; }
+  .badge.legible{ background:#052e1c; color:var(--green); border:1px solid #14532d; }
+  .badge.flag{ background:#2a1605; color:var(--yellow); border:1px solid #92400e; }
+  .legend{ display:flex; gap:14px; font-size:11px; color:var(--muted); margin:6px 0 2px; flex-wrap:wrap;}
+  .legend span{ display:inline-flex; align-items:center; gap:5px; }
+  .swatch{ width:11px; height:11px; border-radius:2px; display:inline-block; }
+  button{
+    background:var(--panel); color:var(--text); border:1px solid var(--border);
+    padding:6px 10px; border-radius:6px; font-size:12px; cursor:pointer; font-family:inherit;
+  }
+  button:hover{ border-color:var(--cyan); }
+  button.active{ border-color:var(--cyan); color:var(--cyan); }
+  #status{ font-size:11px; color:var(--muted); margin-top:10px; white-space:pre-line; }
+  .two-col{ display:grid; grid-template-columns:1fr 1fr; gap:0 14px; }
+  .colhead{ font-size:11px; font-weight:700; margin-bottom:4px; }
+  .colhead.fixed{ color:var(--yellow); }
+  .colhead.adaptive{ color:var(--green); }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas" width="640" height="640"></canvas>
+</div>
+
+<div id="sidebar">
+  <h1>Face Crop Tuner</h1>
+  <div class="sub">Runs your real worker.js + YOLO model. Compares the current fixed face-crop against the proposed distance-adaptive crop, live.</div>
+
+  <div class="legend">
+    <span><span class="swatch" style="background:var(--cyan)"></span>person box (locked)</span>
+    <span><span class="swatch" style="background:var(--yellow)"></span>fixed crop (current)</span>
+    <span><span class="swatch" style="background:var(--green)"></span>adaptive crop (proposed)</span>
+  </div>
+
+  <div class="row">
+    <button id="btnStart">Start camera</button>
+    <button id="btnFreeze">Freeze frame</button>
+    <button id="btnFps">Detector FPS: high</button>
+  </div>
+
+  <h2>Adaptive crop formula</h2>
+  <div class="row"><label>cropFrac mult (×hr)</label><input id="cfMult" type="range" min="0.3" max="1.2" step="0.01" value="0.75"><span class="val" id="cfMultVal">0.75</span></div>
+  <div class="row"><label>cropFrac clamp min</label><input id="cfMin" type="range" min="0.05" max="0.5" step="0.01" value="0.20"><span class="val" id="cfMinVal">0.20</span></div>
+  <div class="row"><label>cropFrac clamp max</label><input id="cfMax" type="range" min="0.3" max="0.9" step="0.01" value="0.70"><span class="val" id="cfMaxVal">0.70</span></div>
+  <div class="row"><label>inset base</label><input id="inBase" type="range" min="0" max="0.5" step="0.01" value="0.30"><span class="val" id="inBaseVal">0.30</span></div>
+  <div class="row"><label>inset mult (×hr)</label><input id="inMult" type="range" min="0" max="0.6" step="0.01" value="0.25"><span class="val" id="inMultVal">0.25</span></div>
+  <div class="row"><label>inset clamp min</label><input id="inMin" type="range" min="0" max="0.3" step="0.01" value="0.10"><span class="val" id="inMinVal">0.10</span></div>
+  <div class="row"><label>inset clamp max</label><input id="inMax" type="range" min="0.1" max="0.5" step="0.01" value="0.25"><span class="val" id="inMaxVal">0.25</span></div>
+  <button id="btnReset">Reset to derived defaults</button>
+
+  <h2>Person box (YOLO, model space 640×640)</h2>
+  <table id="boxTable">
+    <tr><td class="k">boxW / boxH</td><td class="v" id="tBoxWH">–</td></tr>
+    <tr><td class="k">widthRatio / heightRatio</td><td class="v" id="tRatios">–</td></tr>
+    <tr><td class="k">aspect (w/h)</td><td class="v" id="tAspect">–</td></tr>
+    <tr><td class="k">area %</td><td class="v" id="tArea">–</td></tr>
+  </table>
+
+  <h2>Computed crop params</h2>
+  <div class="two-col">
+    <div>
+      <div class="colhead fixed">Fixed (current)</div>
+      <table>
+        <tr><td class="k">cropFrac</td><td class="v" id="fxFrac">0.50</td></tr>
+        <tr><td class="k">inset</td><td class="v" id="fxInset">0.30</td></tr>
+        <tr><td class="k">crop box</td><td class="v" id="fxBox">–</td></tr>
+      </table>
+    </div>
+    <div>
+      <div class="colhead adaptive">Adaptive (proposed)</div>
+      <table>
+        <tr><td class="k">cropFrac</td><td class="v" id="adFrac">–</td></tr>
+        <tr><td class="k">inset</td><td class="v" id="adInset">–</td></tr>
+        <tr><td class="k">crop box</td><td class="v" id="adBox">–</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h2>classifyFaceVisibility() result</h2>
+  <div class="two-col">
+    <div>
+      <div class="colhead fixed">Fixed</div>
+      <table>
+        <tr><td class="k">faceMean</td><td class="v" id="fxMean">–</td></tr>
+        <tr><td class="k">variance</td><td class="v" id="fxVar">–</td></tr>
+        <tr><td class="k">bgMean</td><td class="v" id="fxBg">–</td></tr>
+        <tr><td class="k">dark / bright frac</td><td class="v" id="fxFracs">–</td></tr>
+        <tr><td class="k">result</td><td class="v" id="fxResult">–</td></tr>
+      </table>
+    </div>
+    <div>
+      <div class="colhead adaptive">Adaptive</div>
+      <table>
+        <tr><td class="k">faceMean</td><td class="v" id="adMean">–</td></tr>
+        <tr><td class="k">variance</td><td class="v" id="adVar">–</td></tr>
+        <tr><td class="k">bgMean</td><td class="v" id="adBg">–</td></tr>
+        <tr><td class="k">dark / bright frac</td><td class="v" id="adFracs">–</td></tr>
+        <tr><td class="k">result</td><td class="v" id="adResult">–</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div id="status">Click "Start camera" to begin. Place this file next to worker.js and static-files/ so relative paths resolve.</div>
+</div>
+
+<script>
+'use strict';
+const MODEL_SIZE = 640;
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const video = document.getElementById('video');
+
+let worker = null;
+let latestPersonBox = null;   // in 640-space, from worker.js
+let frozen = false;
+let rafId = null;
+let fpsLevel = 'high';
+
+// ── letterbox mapping — mirrors preprocess() in worker.js exactly ──
+function drawLetterboxed() {
+  const iw = video.videoWidth, ih = video.videoHeight;
+  if (!iw || !ih) return false;
+  const scale = Math.min(MODEL_SIZE / iw, MODEL_SIZE / ih);
+  const nw = Math.round(iw * scale);
+  const nh = Math.round(ih * scale);
+  const dx = (MODEL_SIZE - nw) / 2;
+  const dy = (MODEL_SIZE - nh) / 2;
+  ctx.fillStyle = 'black';
+  ctx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+  ctx.drawImage(video, dx, dy, nw, nh);
+  return true;
+}
+
+// ── param getters ──
+function params() {
+  return {
+    cfMult: +document.getElementById('cfMult').value,
+    cfMin: +document.getElementById('cfMin').value,
+    cfMax: +document.getElementById('cfMax').value,
+    inBase: +document.getElementById('inBase').value,
+    inMult: +document.getElementById('inMult').value,
+    inMin: +document.getElementById('inMin').value,
+    inMax: +document.getElementById('inMax').value,
+  };
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// ── crop box builders ──
+// FIXED — exact copy of current classifyFaceVisibility() in worker.js
+function fixedCropBox(personBox) {
+  const bw = personBox.x2 - personBox.x1;
+  const bh = personBox.y2 - personBox.y1;
+  const INSET = 0.30;
+  const fx1 = Math.max(0, Math.floor(personBox.x1 + bw * INSET));
+  const fy1 = Math.max(0, Math.floor(personBox.y1));
+  const fx2 = Math.min(MODEL_SIZE - 1, Math.ceil(personBox.x1 + bw * (1 - INSET)));
+  const fy2 = Math.min(MODEL_SIZE - 1, Math.ceil(personBox.y1 + bh * 0.50));
+  return { fx1, fy1, fx2, fy2, cropFrac: 0.50, inset: INSET };
+}
+
+// ADAPTIVE — proposed distance-aware crop
+function adaptiveCropBox(personBox, p) {
+  const bw = personBox.x2 - personBox.x1;
+  const bh = personBox.y2 - personBox.y1;
+  const heightRatio = bh / MODEL_SIZE;
+
+  const cropFrac = clamp(heightRatio * p.cfMult, p.cfMin, p.cfMax);
+  const inset = clamp(p.inBase - heightRatio * p.inMult, p.inMin, p.inMax);
+
+  const fx1 = Math.max(0, Math.floor(personBox.x1 + bw * inset));
+  const fy1 = Math.max(0, Math.floor(personBox.y1));
+  const fx2 = Math.min(MODEL_SIZE - 1, Math.ceil(personBox.x1 + bw * (1 - inset)));
+  const fy2 = Math.min(MODEL_SIZE - 1, Math.ceil(personBox.y1 + bh * cropFrac));
+  return { fx1, fy1, fx2, fy2, cropFrac, inset };
+}
+
+// ── analysis — exact math ported from classifyFaceVisibility() in worker.js ──
+function analyzeCrop(imageData, box, personBox) {
+  const { fx1, fy1, fx2, fy2 } = box;
+  if ((fx2 - fx1) < 4 || (fy2 - fy1) < 4) return null;
+  const data = imageData.data;
+
+  let faceSum = 0, faceCount = 0;
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const idx = (py * MODEL_SIZE + px) * 4;
+      const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114;
+      faceSum += lum; faceCount++;
+    }
+  }
+  if (faceCount === 0) return null;
+  const faceMean = faceSum / faceCount;
+
+  let darkPixels = 0, brightPixels = 0, varianceAcc = 0;
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const idx = (py * MODEL_SIZE + px) * 4;
+      const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114;
+      const diff = lum - faceMean;
+      varianceAcc += diff * diff;
+      if (lum < 50) darkPixels++;
+      if (lum > 200) brightPixels++;
+    }
+  }
+  const faceVariance = varianceAcc / faceCount;
+  const darkFraction = darkPixels / faceCount;
+  const brightFraction = brightPixels / faceCount;
+
+  let bgSum = 0, bgCount = 0;
+  for (let py = 0; py < MODEL_SIZE; py += 4) {
+    for (let px = 0; px < MODEL_SIZE; px += 4) {
+      if (px >= personBox.x1 && px <= personBox.x2 && py >= personBox.y1 && py <= personBox.y2) continue;
+      const idx = (py * MODEL_SIZE + px) * 4;
+      const lum = data[idx] * 0.299 + data[idx+1] * 0.587 + data[idx+2] * 0.114;
+      bgSum += lum; bgCount++;
+    }
+  }
+  const bgMean = bgCount > 0 ? bgSum / bgCount : 0;
+
+  const isBacklit = bgMean > faceMean + 40;
+  const isDark = faceMean < 40;
+  const isFlat = faceVariance < 180;
+  const isBimodal = (darkFraction > 0.25 && brightFraction > 0.25) ||
+                     (darkFraction > 0.5 && brightFraction > 0.03 && faceVariance > 1000);
+
+  let flagged = false, reason = null;
+  if (isDark || (isBacklit && isFlat) || isBimodal) {
+    flagged = true;
+    reason = isBacklit ? 'backlit' : 'low_light';
+  }
+  return { faceMean, faceVariance, bgMean, darkFraction, brightFraction, flagged, reason };
+}
+
+// ── drawing ──
+function drawBox(box, color, dashed) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  if (dashed) ctx.setLineDash([6, 4]);
+  ctx.strokeRect(box.x1 ?? box.fx1, box.y1 ?? box.fy1,
+    (box.x2 ?? box.fx2) - (box.x1 ?? box.fx1),
+    (box.y2 ?? box.fy2) - (box.y1 ?? box.fy1));
+  ctx.restore();
+}
+
+function fmt(n, d=1) { return typeof n === 'number' ? n.toFixed(d) : '–'; }
+
+function updateUI(personBox, fixed, adaptive, fixedResult, adaptiveResult) {
+  const bw = personBox.x2 - personBox.x1;
+  const bh = personBox.y2 - personBox.y1;
+  document.getElementById('tBoxWH').textContent = `${fmt(bw,0)} × ${fmt(bh,0)}`;
+  document.getElementById('tRatios').textContent = `${fmt(bw/MODEL_SIZE,3)} / ${fmt(bh/MODEL_SIZE,3)}`;
+  document.getElementById('tAspect').textContent = fmt(bw/bh, 3);
+  document.getElementById('tArea').textContent = fmt(100*(bw*bh)/(MODEL_SIZE*MODEL_SIZE),1) + '%';
+
+  document.getElementById('fxFrac').textContent = fmt(fixed.cropFrac, 2);
+  document.getElementById('fxInset').textContent = fmt(fixed.inset, 2);
+  document.getElementById('fxBox').textContent = `${fixed.fx1},${fixed.fy1} → ${fixed.fx2},${fixed.fy2}`;
+
+  document.getElementById('adFrac').textContent = fmt(adaptive.cropFrac, 2);
+  document.getElementById('adInset').textContent = fmt(adaptive.inset, 2);
+  document.getElementById('adBox').textContent = `${adaptive.fx1},${adaptive.fy1} → ${adaptive.fx2},${adaptive.fy2}`;
+
+  const resultCell = (r, elMean, elVar, elBg, elFracs, elResult) => {
+    if (!r) { [elMean, elVar, elBg, elFracs, elResult].forEach(el => el.textContent = '–'); return; }
+    elMean.textContent = fmt(r.faceMean);
+    elVar.textContent = fmt(r.faceVariance);
+    elBg.textContent = fmt(r.bgMean);
+    elFracs.textContent = `${fmt(r.darkFraction*100,0)}% / ${fmt(r.brightFraction*100,0)}%`;
+    elResult.innerHTML = r.flagged
+      ? `<span class="badge flag">FLAGGED — ${r.reason}</span>`
+      : `<span class="badge legible">legible</span>`;
+  };
+  resultCell(fixedResult,
+    document.getElementById('fxMean'), document.getElementById('fxVar'),
+    document.getElementById('fxBg'), document.getElementById('fxFracs'), document.getElementById('fxResult'));
+  resultCell(adaptiveResult,
+    document.getElementById('adMean'), document.getElementById('adVar'),
+    document.getElementById('adBg'), document.getElementById('adFracs'), document.getElementById('adResult'));
+}
+
+function tick() {
+  if (!frozen) {
+    const ok = drawLetterboxed();
+    if (ok && latestPersonBox) {
+      const box = latestPersonBox;
+      const imageData = ctx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE);
+      const p = params();
+      const fixed = fixedCropBox(box);
+      const adaptive = adaptiveCropBox(box, p);
+      const fixedResult = analyzeCrop(imageData, fixed, box);
+      const adaptiveResult = analyzeCrop(imageData, adaptive, box);
+
+      drawBox(box, '#22d3ee', false);
+      drawBox(fixed, '#f59e0b', true);
+      drawBox(adaptive, '#22c55e', false);
+
+      updateUI(box, fixed, adaptive, fixedResult, adaptiveResult);
+    } else if (ok) {
+      document.getElementById('status').textContent = 'No locked person box yet — step into frame.';
+    }
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
+// ── worker wiring — this IS your real worker.js, unmodified ──
+function initWorker() {
+  worker = new Worker('./worker.js');
+  worker.onmessage = (e) => {
+    const data = e.data;
+    if (typeof data === 'string') {
+      document.getElementById('status').textContent = data;
+      return;
+    }
+    if (data.type === 'update') {
+      latestPersonBox = data.personBox || null;
+    }
+    if (data.type === 'error') {
+      document.getElementById('status').textContent = 'worker error: ' + data.error;
+    }
+  };
+  worker.postMessage({ type: 'riskLevel', level: fpsLevel });
+}
+
+// ── camera capture — same pattern as index.html ──
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+  video.srcObject = stream;
+  await video.play();
+
+  const [track] = stream.getVideoTracks();
+  const processor = new MediaStreamTrackProcessor({ track });
+  const reader = processor.readable.getReader();
+
+  (async function pump() {
+    while (true) {
+      const { value: frame, done } = await reader.read();
+      if (done) break;
+      if (worker) {
+        try {
+          const clone = new VideoFrame(frame);
+          worker.postMessage({ type: 'frame', frame: clone }, [clone]);
+        } catch (e) { /* worker busy or closed */ }
+      }
+      frame.close();
+    }
+  })();
+}
+
+// ── UI wiring ──
+const sliderIds = ['cfMult','cfMin','cfMax','inBase','inMult','inMin','inMax'];
+sliderIds.forEach(id => {
+  const el = document.getElementById(id);
+  const out = document.getElementById(id + 'Val');
+  el.addEventListener('input', () => { out.textContent = (+el.value).toFixed(2); });
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  const defaults = { cfMult:0.75, cfMin:0.20, cfMax:0.70, inBase:0.30, inMult:0.25, inMin:0.10, inMax:0.25 };
+  for (const [id, v] of Object.entries(defaults)) {
+    document.getElementById(id).value = v;
+    document.getElementById(id + 'Val').textContent = v.toFixed(2);
+  }
+});
+
+document.getElementById('btnFreeze').addEventListener('click', (e) => {
+  frozen = !frozen;
+  e.target.classList.toggle('active', frozen);
+  e.target.textContent = frozen ? 'Unfreeze' : 'Freeze frame';
+});
+
+document.getElementById('btnFps').addEventListener('click', (e) => {
+  const levels = ['low','medium','high','critical'];
+  fpsLevel = levels[(levels.indexOf(fpsLevel) + 1) % levels.length];
+  e.target.textContent = 'Detector FPS: ' + fpsLevel;
+  if (worker) worker.postMessage({ type: 'riskLevel', level: fpsLevel });
+});
+
+document.getElementById('btnStart').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  document.getElementById('status').textContent = 'Requesting camera + loading YOLO model…';
+  try {
+    initWorker();
+    await startCamera();
+    tick();
+    document.getElementById('status').textContent = 'Running.';
+  } catch (err) {
+    document.getElementById('status').textContent = 'Error: ' + err.message;
+    e.target.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

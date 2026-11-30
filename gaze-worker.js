@@ -270,7 +270,6 @@ function computeScore() {
 
   if (currentState === 'away')    score += 40
   if (currentState === 'absent')  score += 50
-  if (currentState === 'unstable') score += 30
   if (currentState === 'glancing') score += 10
 
   if (awayDur60 > AWAY_LIMIT_60)        score += 25
@@ -361,7 +360,6 @@ async function init() {
     './mediapipe-local/wasm/vision_wasm_internal.js',
     'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.12/wasm'
   )
-  // forVisionTasks expects the folder, strip filename if local
   const wasmFolder = wasmPath.endsWith('.js')
     ? wasmPath.replace('/vision_wasm_internal.js', '')
     : wasmPath
@@ -371,7 +369,9 @@ async function init() {
     'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
   )
 
+  console.log('[gaze-worker] resolving vision fileset...');
   const vision = await FilesetResolver.forVisionTasks(wasmFolder)
+  console.log('[gaze-worker] fileset resolved, loading landmarker...');
   landmarker = await FaceLandmarker.createFromOptions(vision, {
     baseOptions: {
       modelAssetPath: modelPath,
@@ -382,6 +382,7 @@ async function init() {
     runningMode: 'VIDEO',
     numFaces: 1
   })
+  console.log('[gaze-worker] landmarker ready');
   self.postMessage({ type: 'ready' })
 }
 
@@ -419,6 +420,8 @@ if (msg.type !== 'frame') return
   if (gazeFrameCount <= GAZE_WARMUP_FRAMES) { msg.frame.close(); return }
 
   const result = landmarker.detectForVideo(msg.frame, msg.timestamp)
+  console.log('[gaze-worker] frame', gazeFrameCount, 'hasFace:', !!result.facialTransformationMatrixes?.length)
+
   const personBox = msg.personBox ?? null
   msg.frame.close()
 
@@ -471,22 +474,20 @@ if (personBox && landmarks && !calibrating) {
 
   // calibration phase
   if (calibrating) {
-    if (!lastFaceVisible) {
-      // Face not legible — stall calibration, don't consume garbage frames
+    const done = addCalibrationFrame(pitch, yaw, roll)
+    if (done) {
       self.postMessage({
         type: 'gaze',
-        state: 'calibrating',
-        score: 0,
-        awayEventCount: 0,
-        awayDuration60: 0,
-        oscillations30: 0,
-        baselineReady: false,
-        calibrationProgress: Math.round((calibFrames.length / CALIBRATION_FRAMES) * 100),
+        state: currentState,
+        score: computeScore(),
+        awayEventCount: awayEvents.length,
+        awayDuration60: Math.round(getTotalAwaySeconds()),
+        oscillations30: directionSwitches.length,
+        baselineReady: true,
         pitch, yaw
       })
       return
     }
-    const done = addCalibrationFrame(pitch, yaw, roll)
     self.postMessage({
       type: 'gaze',
       state: 'calibrating',

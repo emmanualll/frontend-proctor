@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>FaceVis Test — ProctorSense</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: #07070f;
+  color: #e8e8f0;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+  font-size: 13px;
+  min-height: 100vh;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+h1 { font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; color: #818cf8; }
+h2 { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: #505070; margin-bottom: 10px; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 480px 1fr;
+  gap: 20px;
+  flex: 1;
+}
+
+.video-panel { display: flex; flex-direction: column; gap: 12px; }
+
+.canvas-wrap {
+  position: relative;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #1e1e35;
+  cursor: crosshair;
+  /* fixed display size; actual canvas resolution set in JS */
+  width: 100%;
+  aspect-ratio: 4/3;
+}
+
+/* both the image/video canvas and the drawing overlay sit on top of each other */
+.canvas-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mode-tabs {
+  display: flex;
+  gap: 6px;
+}
+.tab-btn {
+  flex: 1;
+  padding: 7px 0;
+  border-radius: 6px;
+  border: 1px solid #1e1e35;
+  background: #0f0f1a;
+  color: #505070;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.tab-btn.active {
+  background: #1e1e35;
+  color: #818cf8;
+  border-color: #6366f1;
+}
+
+.warmup-badge {
+  position: absolute;
+  top: 8px; left: 8px;
+  background: rgba(0,0,0,0.75);
+  border: 1px solid #6366f1;
+  color: #818cf8;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.08em;
+  z-index: 10;
+}
+
+.draw-hint {
+  position: absolute;
+  bottom: 8px; left: 50%; transform: translateX(-50%);
+  background: rgba(0,0,0,0.75);
+  border: 1px solid #2a2a45;
+  color: #9090b0;
+  font-size: 10px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 10;
+}
+
+#facevis-toast {
+  display: none;
+  position: relative;
+  padding: 10px 36px 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #92400e;
+  background: #2a1605;
+  color: #fcd34d;
+  font-size: 12px;
+  gap: 8px;
+  align-items: center;
+}
+#facevis-toast.visible { display: flex; }
+#facevis-toast button {
+  position: absolute; top: 6px; right: 8px;
+  background: none; border: none; color: #fcd34d;
+  font-size: 16px; cursor: pointer; line-height: 1;
+}
+
+.metrics-panel { display: flex; flex-direction: column; gap: 16px; }
+
+.card {
+  background: #0f0f1a;
+  border: 1px solid #1e1e35;
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.metric {
+  background: #07070f;
+  border: 1px solid #1e1e35;
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.metric-label { font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: #505070; margin-bottom: 4px; }
+.metric-value { font-size: 20px; font-weight: 700; color: #e8e8f0; font-variant-numeric: tabular-nums; }
+.metric-value.ok  { color: #22c55e; }
+.metric-value.warn{ color: #f59e0b; }
+.metric-value.bad { color: #ef4444; }
+
+.decision {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px; border-radius: 6px;
+  border: 1px solid #1e1e35; background: #07070f;
+  font-size: 12px; margin-top: 8px;
+}
+.decision-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  background: #505070; transition: background 0.3s;
+}
+.decision-dot.ok  { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.4); }
+.decision-dot.bad { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.4); }
+
+.log {
+  background: #07070f; border: 1px solid #1e1e35; border-radius: 6px;
+  padding: 10px 12px; overflow-y: auto; max-height: 200px;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.log-entry { font-size: 11px; color: #505070; }
+.log-entry.ok  { color: #22c55e; }
+.log-entry.bad { color: #ef4444; }
+
+.slider-group { display: flex; flex-direction: column; gap: 8px; }
+.slider-row {
+  display: grid;
+  grid-template-columns: 140px 1fr 40px;
+  align-items: center; gap: 10px;
+  font-size: 11px; color: #9090b0;
+}
+input[type=range] { accent-color: #6366f1; width: 100%; }
+
+.progress-wrap { height: 4px; background: #1e1e35; border-radius: 2px; overflow: hidden; }
+.progress-bar  { height: 100%; width: 0%; background: #6366f1; transition: width 0.1s linear; border-radius: 2px; }
+
+.upload-zone {
+  border: 1px dashed #2a2a45;
+  border-radius: 6px;
+  padding: 14px;
+  text-align: center;
+  color: #505070;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.upload-zone:hover { border-color: #6366f1; color: #818cf8; }
+.upload-zone input { display: none; }
+
+.reanalyze-btn {
+  width: 100%; padding: 8px; margin-top: 8px;
+  border-radius: 6px; border: 1px solid #6366f1;
+  background: #1a1a35; color: #818cf8;
+  font-family: inherit; font-size: 11px;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  cursor: pointer; transition: background 0.15s;
+  display: none;
+}
+.reanalyze-btn:hover { background: #25254a; }
+</style>
+</head>
+<body>
+
+<h1>🔬 FaceVis Detection Test</h1>
+
+<div class="layout">
+
+  <!-- ── Left panel ── -->
+  <div class="video-panel">
+
+    <div class="mode-tabs">
+      <button class="tab-btn active" id="tab-cam" onclick="setMode('cam')">📷 Live Camera</button>
+      <button class="tab-btn" id="tab-img" onclick="setMode('img')">🖼 Upload Image</button>
+    </div>
+
+    <div class="canvas-wrap" id="canvas-wrap">
+      <!-- base layer: image/video pixels -->
+      <canvas id="base"></canvas>
+      <!-- top layer: bbox drawing + overlays, pointer events here -->
+      <canvas id="overlay"></canvas>
+      <div class="warmup-badge" id="warmup-badge" style="display:none">WARMUP — 0 / 20</div>
+      <div class="draw-hint" id="draw-hint" style="display:none">Click and drag to draw person box</div>
+    </div>
+
+    <div id="facevis-toast">
+      💡 <span id="toast-msg">—</span>
+      <button onclick="dismissToast()">×</button>
+    </div>
+
+    <!-- Upload zone (hidden in cam mode) -->
+    <div id="upload-section" style="display:none">
+      <label class="upload-zone" id="upload-zone">
+        <input type="file" id="img-upload" accept="image/*">
+        Drop an image here or click to browse
+      </label>
+      <button class="reanalyze-btn" id="reanalyze-btn" onclick="reanalyze()">↻ Re-analyse with current thresholds</button>
+    </div>
+
+    <!-- Warmup (cam mode only) -->
+    <div id="warmup-section">
+      <h2>Warmup progress</h2>
+      <div class="progress-wrap"><div class="progress-bar" id="warmup-bar"></div></div>
+    </div>
+
+    <!-- Thresholds -->
+    <div class="card">
+      <h2>Thresholds (live)</h2>
+      <div class="slider-group">
+        <div class="slider-row">
+          <span>Dark threshold</span>
+          <input type="range" id="sl-dark" min="10" max="120" value="40">
+          <span id="lbl-dark">40</span>
+        </div>
+        <div class="slider-row">
+          <span>Backlit margin</span>
+          <input type="range" id="sl-backlit" min="10" max="120" value="40">
+          <span id="lbl-backlit">40</span>
+        </div>
+        <div class="slider-row">
+          <span>Variance (flat)</span>
+          <input type="range" id="sl-var" min="20" max="1500" value="180">
+          <span id="lbl-var">180</span>
+        </div>
+        <div class="slider-row" id="warmup-slider-row">
+          <span>Warmup frames</span>
+          <input type="range" id="sl-warmup" min="0" max="60" value="20">
+          <span id="lbl-warmup">20</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Right panel ── -->
+  <div class="metrics-panel">
+
+    <div class="card">
+      <h2>Face crop metrics</h2>
+      <div class="metric-grid">
+        <div class="metric">
+          <div class="metric-label">Face Mean Lum</div>
+          <div class="metric-value" id="m-facemean">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">BG Mean Lum</div>
+          <div class="metric-value" id="m-bgmean">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Face Variance</div>
+          <div class="metric-value" id="m-var">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">BG − Face delta</div>
+          <div class="metric-value" id="m-delta">—</div>
+        </div>
+      </div>
+      <div class="decision">
+        <div class="decision-dot" id="decision-dot"></div>
+        <span id="decision-text">Waiting…</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Condition flags</h2>
+      <div class="metric-grid">
+        <div class="metric">
+          <div class="metric-label">isDark</div>
+          <div class="metric-value" id="f-dark">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">isBacklit</div>
+          <div class="metric-value" id="f-backlit">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">isFlat (low var)</div>
+          <div class="metric-value" id="f-flat">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Illegible</div>
+          <div class="metric-value" id="f-illegible">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1;display:flex;flex-direction:column;gap:10px;">
+      <h2>Frame log</h2>
+      <div class="log" id="log"></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── Thresholds ──
+let T_DARK    = 40
+let T_BACKLIT = 40
+let T_VAR     = 180
+let WARMUP    = 20
+
+// ── Mode: 'cam' | 'img' ──
+let mode = 'cam'
+
+// ── Canvas setup ──
+const baseCanvas = document.getElementById('base')
+const overlay    = document.getElementById('overlay')
+const bCtx       = baseCanvas.getContext('2d', { willReadFrequently: true })
+const oCtx       = overlay.getContext('2d')
+
+// ── Camera state ──
+const video    = document.createElement('video')
+video.autoplay = true; video.muted = true; video.playsInline = true
+let frameCount     = 0
+let camRunning     = false
+let camStream      = null
+
+// ── Image mode state ──
+let loadedImage    = null   // HTMLImageElement of uploaded photo
+let manualBox      = null   // { x1, y1, x2, y2 } in canvas pixels
+let drawing        = false
+let drawStart      = null
+
+// ── Toast state ──
+let toastDismissed = false
+let toastReason    = null
+
+// ────────────────────────────────────────────
+// Sliders
+// ────────────────────────────────────────────
+function bindSlider(id, lblId, cb) {
+  const el  = document.getElementById(id)
+  const lbl = document.getElementById(lblId)
+  el.addEventListener('input', () => { lbl.textContent = el.value; cb(Number(el.value)) })
+}
+bindSlider('sl-dark',    'lbl-dark',    v => { T_DARK    = v; onThresholdChange() })
+bindSlider('sl-backlit', 'lbl-backlit', v => { T_BACKLIT = v; onThresholdChange() })
+bindSlider('sl-var',     'lbl-var',     v => { T_VAR     = v; onThresholdChange() })
+bindSlider('sl-warmup',  'lbl-warmup',  v => { WARMUP    = v })
+
+function onThresholdChange() {
+  toastDismissed = false
+  // In image mode, re-run immediately on threshold change
+  if (mode === 'img' && loadedImage && manualBox) runOnImage()
+}
+
+// ────────────────────────────────────────────
+// Mode switching
+// ────────────────────────────────────────────
+function setMode(m) {
+  mode = m
+  document.getElementById('tab-cam').classList.toggle('active', m === 'cam')
+  document.getElementById('tab-img').classList.toggle('active', m === 'img')
+  document.getElementById('upload-section').style.display  = m === 'img' ? 'block' : 'none'
+  document.getElementById('warmup-section').style.display  = m === 'cam' ? 'block' : 'none'
+  document.getElementById('warmup-slider-row').style.display = m === 'cam' ? 'grid' : 'none'
+  document.getElementById('draw-hint').style.display       = m === 'img' ? 'block' : 'none'
+  document.getElementById('warmup-badge').style.display    = 'none'
+  overlay.style.cursor = m === 'img' ? 'crosshair' : 'default'
+
+  if (m === 'cam') {
+    startCamera()
+    // clear any image
+    loadedImage = null; manualBox = null
+    resetMetrics()
+  } else {
+    stopCamera()
+    // clear canvas, show upload prompt
+    if (loadedImage) {
+      renderImage()
+    } else {
+      clearCanvases()
+      setDecision('', 'Upload an image to begin')
+    }
+  }
+}
+
+// ────────────────────────────────────────────
+// Camera
+// ────────────────────────────────────────────
+function startCamera() {
+  if (camRunning) return
+  frameCount = 0
+  navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false })
+    .then(stream => {
+      camStream  = stream
+      video.srcObject = stream
+      video.addEventListener('loadedmetadata', () => {
+        setCanvasSize(video.videoWidth, video.videoHeight)
+        camRunning = true
+        requestAnimationFrame(camTick)
+      }, { once: true })
+    })
+    .catch(e => addLog('Camera error: ' + e.message, 'bad'))
+}
+
+function stopCamera() {
+  camRunning = false
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null }
+}
+
+function setCanvasSize(w, h) {
+  baseCanvas.width = w; baseCanvas.height = h
+  overlay.width    = w; overlay.height    = h
+}
+
+function clearCanvases() {
+  bCtx.clearRect(0, 0, baseCanvas.width, baseCanvas.height)
+  oCtx.clearRect(0, 0, overlay.width,    overlay.height)
+}
+
+// ────────────────────────────────────────────
+// Camera tick
+// ────────────────────────────────────────────
+function camTick() {
+  if (!camRunning || mode !== 'cam') return
+  if (video.readyState < 2) { requestAnimationFrame(camTick); return }
+
+  const W = baseCanvas.width, H = baseCanvas.height
+  bCtx.drawImage(video, 0, 0, W, H)
+  const imageData = bCtx.getImageData(0, 0, W, H)
+
+  frameCount++
+  const warmupDone = frameCount > WARMUP
+  const badge = document.getElementById('warmup-badge')
+  const bar   = document.getElementById('warmup-bar')
+  bar.style.width = Math.min(100, (frameCount / WARMUP) * 100) + '%'
+
+  if (!warmupDone) {
+    badge.style.display  = 'block'
+    badge.textContent    = `WARMUP — ${frameCount} / ${WARMUP}`
+    setDecision('', 'In warmup — skipping detection')
+    requestAnimationFrame(camTick); return
+  }
+  badge.style.display = 'none'
+
+  // In cam mode person box = center of frame (YOLO stand-in)
+  const personBox = { x1: W*0.15, y1: 0, x2: W*0.85, y2: H*0.95 }
+  const result = classify(imageData, personBox, W, H)
+  if (result) {
+    applyResult(result, personBox)
+    drawBoxes(personBox, result)
+  }
+
+  requestAnimationFrame(camTick)
+}
+
+// ────────────────────────────────────────────
+// Image mode — drawing bbox
+// ────────────────────────────────────────────
+function canvasCoords(e) {
+  const rect  = overlay.getBoundingClientRect()
+  const scaleX = overlay.width  / rect.width
+  const scaleY = overlay.height / rect.height
+  return {
+    x: (e.clientX - rect.left) * scaleX,
+    y: (e.clientY - rect.top)  * scaleY
+  }
+}
+
+overlay.addEventListener('mousedown', e => {
+  if (mode !== 'img' || !loadedImage) return
+  drawing   = true
+  drawStart = canvasCoords(e)
+  manualBox = null
+  toastDismissed = false
+})
+
+overlay.addEventListener('mousemove', e => {
+  if (!drawing) return
+  const cur = canvasCoords(e)
+  // Preview box while dragging
+  renderImage()
+  oCtx.strokeStyle = 'rgba(99,102,241,0.8)'
+  oCtx.lineWidth   = 1.5
+  oCtx.setLineDash([4, 3])
+  oCtx.strokeRect(
+    drawStart.x, drawStart.y,
+    cur.x - drawStart.x, cur.y - drawStart.y
+  )
+  oCtx.setLineDash([])
+})
+
+overlay.addEventListener('mouseup', e => {
+  if (!drawing) return
+  drawing = false
+  const cur = canvasCoords(e)
+  const x1 = Math.min(drawStart.x, cur.x)
+  const y1 = Math.min(drawStart.y, cur.y)
+  const x2 = Math.max(drawStart.x, cur.x)
+  const y2 = Math.max(drawStart.y, cur.y)
+  if ((x2 - x1) < 10 || (y2 - y1) < 10) { renderImage(); return } // too small, ignore
+  manualBox = { x1, y1, x2, y2 }
+  document.getElementById('reanalyze-btn').style.display = 'block'
+  runOnImage()
+})
+
+// ────────────────────────────────────────────
+// Image mode — analysis
+// ────────────────────────────────────────────
+function renderImage() {
+  if (!loadedImage) return
+  const W = baseCanvas.width, H = baseCanvas.height
+  bCtx.drawImage(loadedImage, 0, 0, W, H)
+  oCtx.clearRect(0, 0, W, H)
+}
+
+function runOnImage() {
+  if (!loadedImage || !manualBox) return
+  renderImage()
+  const W = baseCanvas.width, H = baseCanvas.height
+  const imageData = bCtx.getImageData(0, 0, W, H)
+  const result = classify(imageData, manualBox, W, H)
+  if (result) {
+    applyResult(result, manualBox)
+    drawBoxes(manualBox, result)
+    addLog(`[IMAGE] faceMean=${result.faceMean.toFixed(1)} var=${result.variance.toFixed(0)} bg=${result.bgMean.toFixed(1)} → ${result.illegible ? 'ILLEGIBLE ['+result.reason+']' : 'OK'}`, result.illegible ? 'bad' : 'ok')
+  }
+}
+
+function reanalyze() {
+  toastDismissed = false
+  runOnImage()
+}
+
+document.getElementById('img-upload').addEventListener('change', function(e) {
+  const file = e.target.files[0]
+  if (!file) return
+  const url = URL.createObjectURL(file)
+  const img = new Image()
+  img.onload = () => {
+    loadedImage = img
+    manualBox   = null
+    toastDismissed = false
+    // Size canvas to image (cap at 1280 wide)
+    const maxW = 1280
+    const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1
+    setCanvasSize(Math.round(img.naturalWidth * scale), Math.round(img.naturalHeight * scale))
+    renderImage()
+    resetMetrics()
+    setDecision('', 'Draw a box around the person to analyse')
+    document.getElementById('draw-hint').style.display = 'block'
+    document.getElementById('reanalyze-btn').style.display = 'none'
+    addLog(`Image loaded: ${img.naturalWidth}×${img.naturalHeight}`, '')
+    URL.revokeObjectURL(url)
+  }
+  img.src = url
+})
+
+// ────────────────────────────────────────────
+// Core classify (mirrors worker.js exactly)
+// ────────────────────────────────────────────
+function classify(imageData, personBox, W, H) {
+  const bw = personBox.x2 - personBox.x1
+  const bh = personBox.y2 - personBox.y1
+
+  const fx1 = Math.max(0, Math.floor(personBox.x1))
+  const fy1 = Math.max(0, Math.floor(personBox.y1))
+  const fx2 = Math.min(W - 1, Math.ceil(personBox.x1 + bw))
+  const fy2 = Math.min(H - 1, Math.ceil(personBox.y1 + bh * 0.85))
+
+  if ((fx2 - fx1) < 4 || (fy2 - fy1) < 4) return null
+
+  const data = imageData.data
+  let faceSum = 0, faceCount = 0, varianceAcc = 0
+
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const idx = (py * W + px) * 4
+      const lum = data[idx]*0.299 + data[idx+1]*0.587 + data[idx+2]*0.114
+      faceSum += lum; faceCount++
+    }
+  }
+  if (faceCount === 0) return null
+  const faceMean = faceSum / faceCount
+
+  for (let py = fy1; py <= fy2; py++) {
+    for (let px = fx1; px <= fx2; px++) {
+      const idx = (py * W + px) * 4
+      const lum = data[idx]*0.299 + data[idx+1]*0.587 + data[idx+2]*0.114
+      const d = lum - faceMean; varianceAcc += d*d
+    }
+  }
+  const variance = varianceAcc / faceCount
+
+  let bgSum = 0, bgCount = 0
+  for (let py = 0; py < H; py += 4) {
+    for (let px = 0; px < W; px += 4) {
+      if (px >= personBox.x1 && px <= personBox.x2 && py >= personBox.y1 && py <= personBox.y2) continue
+      const idx = (py * W + px) * 4
+      const lum = data[idx]*0.299 + data[idx+1]*0.587 + data[idx+2]*0.114
+      bgSum += lum; bgCount++
+    }
+  }
+  const bgMean = bgCount > 0 ? bgSum / bgCount : 0
+
+  const isDark    = faceMean < T_DARK
+  const isBacklit = bgMean > faceMean + T_BACKLIT
+  const isFlat    = variance < T_VAR
+  const illegible = (isDark || isBacklit) && isFlat
+
+  return {
+    faceMean, bgMean, variance,
+    isDark, isBacklit, isFlat, illegible,
+    reason: isBacklit ? 'backlit' : 'low_light',
+    cropBox: { fx1, fy1, fx2, fy2 }
+  }
+}
+
+// ────────────────────────────────────────────
+// Drawing boxes on overlay canvas
+// ────────────────────────────────────────────
+function drawBoxes(personBox, result) {
+  const { illegible, reason, cropBox, variance } = result
+
+  // Person box — indigo
+  oCtx.strokeStyle = 'rgba(99,102,241,0.6)'
+  oCtx.lineWidth   = 1.5
+  oCtx.setLineDash([])
+  oCtx.strokeRect(personBox.x1, personBox.y1, personBox.x2-personBox.x1, personBox.y2-personBox.y1)
+  oCtx.fillStyle = 'rgba(99,102,241,0.5)'
+  oCtx.font = '11px monospace'
+  oCtx.fillText('person box', personBox.x1+4, personBox.y1+14)
+
+  // Face crop — red if illegible, green if ok
+  if (cropBox) {
+    const color = illegible ? 'rgba(239,68,68,0.9)' : 'rgba(34,197,94,0.9)'
+    oCtx.strokeStyle = color
+    oCtx.lineWidth   = 2
+    oCtx.strokeRect(cropBox.fx1, cropBox.fy1, cropBox.fx2-cropBox.fx1, cropBox.fy2-cropBox.fy1)
+    oCtx.fillStyle = color
+    oCtx.font = '11px monospace'
+    oCtx.fillText(
+      illegible ? `⚠ ${reason} (var=${variance.toFixed(0)})` : `✓ legible (var=${variance.toFixed(0)})`,
+      cropBox.fx1+2, Math.max(14, cropBox.fy1 - 4)
+    )
+  }
+}
+
+// ────────────────────────────────────────────
+// Apply result → UI
+// ────────────────────────────────────────────
+function applyResult(result, personBox) {
+  const { faceMean, bgMean, variance, isDark, isBacklit, isFlat, illegible, reason } = result
+  const delta = bgMean - faceMean
+
+  num('m-facemean', faceMean)
+  num('m-bgmean',   bgMean)
+  num('m-var',      variance, 0)
+  num('m-delta',    delta)
+
+  flag('f-dark',      isDark,     'warn', 'ok')
+  flag('f-backlit',   isBacklit,  'warn', 'ok')
+  flag('f-flat',      isFlat,     'warn', 'ok')
+  flag('f-illegible', illegible,  'bad',  'ok')
+
+  if (illegible) {
+    setDecision('bad', `ILLEGIBLE — ${reason === 'backlit' ? 'backlit silhouette' : 'too dark'}`)
+    showToast(reason)
+  } else {
+    setDecision('ok', 'Face legible ✓')
+    hideToast()
+    toastDismissed = false
+  }
+}
+
+function resetMetrics() {
+  ['m-facemean','m-bgmean','m-var','m-delta','f-dark','f-backlit','f-flat','f-illegible'].forEach(id => {
+    const el = document.getElementById(id)
+    el.textContent = '—'
+    el.className = 'metric-value'
+  })
+  setDecision('', 'Waiting…')
+  hideToast()
+}
+
+// ────────────────────────────────────────────
+// UI helpers
+// ────────────────────────────────────────────
+function flag(id, val, trueClass='bad', falseClass='ok') {
+  const el = document.getElementById(id)
+  el.textContent = val ? 'YES' : 'NO'
+  el.className   = 'metric-value ' + (val ? trueClass : falseClass)
+}
+
+function num(id, val, decimals=1) {
+  document.getElementById(id).textContent = typeof val === 'number' ? val.toFixed(decimals) : '—'
+}
+
+function setDecision(state, text) {
+  document.getElementById('decision-dot').className  = 'decision-dot ' + state
+  document.getElementById('decision-text').textContent = text
+}
+
+const logEl = document.getElementById('log')
+let logCount = 0
+function addLog(msg, cls='') {
+  logCount++
+  const entry = document.createElement('div')
+  entry.className = 'log-entry ' + cls
+  const t = new Date().toLocaleTimeString('en', { hour12: false })
+  entry.textContent = `[${t}] ${msg}`
+  logEl.appendChild(entry)
+  logEl.scrollTop = logEl.scrollHeight
+  if (logCount > 300) logEl.firstChild?.remove()
+}
+
+function showToast(reason) {
+  if (toastDismissed) return
+  if (toastReason === reason) return
+  toastReason = reason
+  const msg = reason === 'backlit'
+    ? "Your face appears backlit — try moving a light source in front of you."
+    : "We can't see your face clearly — try adjusting your lighting."
+  document.getElementById('toast-msg').textContent = msg
+  document.getElementById('facevis-toast').classList.add('visible')
+}
+
+function hideToast() {
+  toastReason = null
+  document.getElementById('facevis-toast').classList.remove('visible')
+}
+
+function dismissToast() {
+  toastDismissed = true
+  toastReason    = null
+  document.getElementById('facevis-toast').classList.remove('visible')
+}
+
+// ────────────────────────────────────────────
+// Boot
+// ────────────────────────────────────────────
+setCanvasSize(640, 480)
+startCamera()
+</script>
+</body>
+</html>

@@ -554,6 +554,8 @@ worker.onmessage = (e) => {
     const now = performance.now()
     if (now - lastGazeFrameTime >= 100) {
       lastGazeFrameTime = now
+        console.log('[candidate] sending gaze frame, video state:', video.readyState, video.videoWidth, video.videoHeight)
+
       const gazeFrame = new VideoFrame(video)
       gazeWorker.postMessage({ type: 'frame', frame: gazeFrame, timestamp: now, personBox: window._lastPersonBox ?? null, faceVisible: window._lastFaceVisible ?? true }, [gazeFrame])
     }

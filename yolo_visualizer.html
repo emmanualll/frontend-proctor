@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>YOLO Person BBox Test</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #07070f;
+  color: #e8e8f0;
+  font-family: monospace;
+  font-size: 13px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+h1 { color: #818cf8; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; }
+.row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.left { display: flex; flex-direction: column; gap: 12px; width: 660px; flex-shrink: 0; }
+.right { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 260px; }
+
+#canvas-container {
+  position: relative;
+  border: 1px solid #2a2a45;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #111;
+  width: 660px;
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#canvas-container canvas { display: block; max-width: 660px; }
+#placeholder { color: #505070; font-size: 12px; padding: 40px; text-align: center; }
+
+input[type=file] { color: #818cf8; font-family: monospace; font-size: 12px; cursor: pointer; width: 100%; }
+input[type=text] {
+  background: #07070f; border: 1px solid #1e1e35; color: #e8e8f0;
+  font-family: monospace; font-size: 11px; padding: 6px 8px; border-radius: 4px; width: 100%;
+}
+.hint { color: #505070; font-size: 11px; }
+.status { font-size: 11px; }
+.status.ok   { color: #22c55e; }
+.status.bad  { color: #ef4444; }
+.status.warn { color: #f59e0b; }
+
+.card { background: #0f0f1a; border: 1px solid #1e1e35; border-radius: 8px; padding: 14px; }
+.card h2 { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: #505070; margin-bottom: 10px; }
+
+.det-row {
+  display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid #1e1e35; border-radius: 6px; padding: 8px 10px;
+  background: #07070f; font-size: 11px;
+}
+.det-row .name { color: #818cf8; font-weight: 700; }
+.det-row .meta { color: #9090b0; }
+.det-row.is-person { border-color: #22c55e; }
+.det-list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
+
+.legend { display: flex; gap: 14px; font-size: 10px; color: #9090b0; flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 10px; color: #505070; text-transform: uppercase; letter-spacing: 0.06em; }
+
+button.action {
+  padding: 8px 16px; border-radius: 6px;
+  border: 1px solid #6366f1; background: #1a1a35;
+  color: #818cf8; font-family: monospace; font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.08em;
+  cursor: pointer;
+}
+button.action:hover { background: #25254a; }
+button.action:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.slider-row {
+  display: grid; grid-template-columns: 130px 1fr 38px;
+  align-items: center; gap: 8px; font-size: 11px; color: #9090b0;
+}
+input[type=range] { accent-color: #6366f1; }
+</style>
+</head>
+<body>
+
+<h1>🟩 YOLO Person BBox Test</h1>
+
+<div class="row">
+  <div class="left">
+
+    <div class="card">
+      <h2>Model</h2>
+      <label class="field">
+        Model URL (relative or absolute path to the .onnx file)
+        <input type="text" id="model-url" value="./static-files/yolo26s.onnx">
+      </label>
+      <div style="height:8px"></div>
+      <button class="action" id="load-btn">Load Model</button>
+      <div class="hint" id="model-status">Model not loaded — same yolo26s.onnx used in worker.js, 640×640 input, WebGPU.</div>
+    </div>
+
+    <input type="file" id="upload" accept="image/*" disabled>
+    <span class="hint" id="hint">Load the model first, then upload an image</span>
+
+    <div id="canvas-container">
+      <div id="placeholder">Load model, then upload an image</div>
+      <canvas id="c" style="display:none;"></canvas>
+    </div>
+
+    <div class="legend">
+      <span><span class="swatch" style="background:#22c55e"></span>person (score &gt; 0.5, used by app)</span>
+      <span><span class="swatch" style="background:#f59e0b"></span>person (score ≤ 0.5, ignored by app)</span>
+      <span><span class="swatch" style="background:#6366f1"></span>other class</span>
+    </div>
+
+    <div class="card">
+      <h2>Detection Threshold</h2>
+      <div class="slider-row">
+        <span>Conf threshold</span>
+        <input type="range" id="t-conf" min="0.05" max="0.9" step="0.05" value="0.25">
+        <span id="l-conf">0.25</span>
+      </div>
+      <div class="hint" style="margin-top:6px">
+        This is the decodeYOLO26 confThreshold (default 0.25 in worker.js, before the app's own score&gt;0.5 person filter).
+      </div>
+      <button class="action" id="rerun-btn" style="display:none;margin-top:10px" onclick="runDetection()">↻ Re-run detection</button>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="card">
+      <h2>Raw Detections <span id="det-count" class="hint"></span></h2>
+      <div class="det-list" id="det-list">
+        <div class="hint">No detections yet</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/ort.min.js"></script>
+<script>
+ort.env.wasm.numThreads = 1
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/"
+
+const MODEL_SIZE = 640
+
+const labels = [
+  "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+  "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
+  "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack",
+  "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball",
+  "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket",
+  "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+  "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake",
+  "chair", "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop",
+  "mouse", "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink",
+  "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush"
+]
+
+const canvas = document.getElementById('c')
+const ctx    = canvas.getContext('2d', { willReadFrequently: true })
+
+let session   = null
+let img       = null
+let CONF_T    = 0.25
+
+// ── Model loading ──
+document.getElementById('load-btn').addEventListener('click', loadModel)
+
+async function loadModel() {
+  const url = document.getElementById('model-url').value.trim()
+  const statusEl = document.getElementById('model-status')
+  statusEl.className = 'hint status warn'
+  statusEl.textContent = 'Loading model…'
+  document.getElementById('load-btn').disabled = true
+
+  try {
+    session = await ort.InferenceSession.create(url, { executionProviders: ["webgpu"] })
+    statusEl.className = 'hint status ok'
+    statusEl.textContent = '✓ Model loaded (WebGPU). You can upload an image now.'
+    document.getElementById('upload').disabled = false
+    document.getElementById('hint').textContent = 'Upload an image'
+  } catch (err) {
+    // Retry on wasm if webgpu isn't available
+    try {
+      session = await ort.InferenceSession.create(url, { executionProviders: ["wasm"] })
+      statusEl.className = 'hint status warn'
+      statusEl.textContent = '✓ Model loaded (WASM fallback — WebGPU unavailable). You can upload an image now.'
+      document.getElementById('upload').disabled = false
+      document.getElementById('hint').textContent = 'Upload an image'
+    } catch (err2) {
+      statusEl.className = 'hint status bad'
+      statusEl.textContent = '✗ Failed to load model: ' + err2.message + ' — check the path/URL above.'
+    }
+  } finally {
+    document.getElementById('load-btn').disabled = false
+  }
+}
+
+// ── Threshold slider ──
+document.getElementById('t-conf').addEventListener('input', (e) => {
+  CONF_T = +e.target.value
+  document.getElementById('l-conf').textContent = CONF_T.toFixed(2)
+  if (img) runDetection()
+})
+
+// ── Upload ──
+document.getElementById('upload').addEventListener('change', function(e) {
+  const file = e.target.files[0]
+  if (!file) return
+
+  const reader = new FileReader()
+  reader.onload = function(ev) {
+    const image = new Image()
+    image.onload = function() {
+      img = image
+
+      const MAX = 660
+      const scale = img.width > MAX ? MAX / img.width : 1
+      canvas.width  = Math.round(img.width  * scale)
+      canvas.height = Math.round(img.height * scale)
+
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+
+      document.getElementById('placeholder').style.display = 'none'
+      canvas.style.display = 'block'
+      document.getElementById('canvas-container').style.minHeight = 'unset'
+      document.getElementById('rerun-btn').style.display = 'block'
+      document.getElementById('hint').textContent = 'Running detection…'
+
+      runDetection()
+    }
+    image.src = ev.target.result
+  }
+  reader.readAsDataURL(file)
+})
+
+// ── Preprocess: letterbox into MODEL_SIZE x MODEL_SIZE, same as worker.js ──
+function preprocess() {
+  const iw = img.width
+  const ih = img.height
+
+  const scale = Math.min(MODEL_SIZE / iw, MODEL_SIZE / ih)
+  const nw = Math.round(iw * scale)
+  const nh = Math.round(ih * scale)
+  const dx = (MODEL_SIZE - nw) / 2
+  const dy = (MODEL_SIZE - nh) / 2
+
+  const off = new OffscreenCanvas(MODEL_SIZE, MODEL_SIZE)
+  const octx = off.getContext('2d', { willReadFrequently: true })
+  octx.fillStyle = 'black'
+  octx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE)
+  octx.drawImage(img, dx, dy, nw, nh)
+
+  const imageData = octx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE)
+  const data = imageData.data
+  const inputBuffer = new Float32Array(3 * MODEL_SIZE * MODEL_SIZE)
+
+  let p = 0
+  for (let y = 0; y < MODEL_SIZE; y++) {
+    for (let x = 0; x < MODEL_SIZE; x++) {
+      const idx = (y * MODEL_SIZE + x) * 4
+      inputBuffer[p] = data[idx] / 255
+      inputBuffer[p + MODEL_SIZE * MODEL_SIZE] = data[idx + 1] / 255
+      inputBuffer[p + 2 * MODEL_SIZE * MODEL_SIZE] = data[idx + 2] / 255
+      p++
+    }
+  }
+
+  return {
+    tensor: new ort.Tensor("float32", inputBuffer, [1, 3, MODEL_SIZE, MODEL_SIZE]),
+    meta: { dx, dy, scale }
+  }
+}
+
+// ── Decode: same format as decodeYOLO26 in worker.js (6 vals/box: x1,y1,x2,y2,conf,classId) ──
+function decodeYOLO26(output, confThreshold) {
+  const data = output.data
+  const numBoxes = output.dims[1]
+  const results = []
+
+  for (let i = 0; i < numBoxes; i++) {
+    const x1 = data[i * 6 + 0]
+    const y1 = data[i * 6 + 1]
+    const x2 = data[i * 6 + 2]
+    const y2 = data[i * 6 + 3]
+    const conf = data[i * 6 + 4]
+    const classId = Math.round(data[i * 6 + 5])
+
+    if (conf >= confThreshold) {
+      results.push({
+        class: labels[classId] || "unknown",
+        score: conf,
+        box: { x1, y1, x2, y2 }
+      })
+    }
+  }
+  return results
+}
+
+// ── Run detection + draw ──
+async function runDetection() {
+  if (!img || !session) return
+
+  const { tensor, meta } = preprocess()
+  const results = await session.run({ images: tensor })
+  const outputKey = Object.keys(results)[0]
+  const detections = decodeYOLO26(results[outputKey], CONF_T)
+
+  redrawAndDraw(detections, meta)
+  populateList(detections)
+}
+
+function redrawAndDraw(detections, meta) {
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+
+  // Map a box from MODEL_SIZE letterboxed space back to displayed canvas space
+  const dispScale = canvas.width / img.width  // displayed canvas px per original-image px
+  const toCanvas = (v640, isX) => {
+    // undo letterbox: (v640 - dx)/scale = pixel in original image space
+    const orig = isX ? (v640 - meta.dx) / meta.scale : (v640 - meta.dy) / meta.scale
+    return orig * dispScale
+  }
+
+  for (const det of detections) {
+    const x1 = toCanvas(det.box.x1, true)
+    const y1 = toCanvas(det.box.y1, false)
+    const x2 = toCanvas(det.box.x2, true)
+    const y2 = toCanvas(det.box.y2, false)
+
+    let color
+    if (det.class === 'person' && det.score > 0.5) color = 'rgba(34,197,94,0.95)'
+    else if (det.class === 'person') color = 'rgba(245,158,11,0.95)'
+    else color = 'rgba(99,102,241,0.85)'
+
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+
+    ctx.fillStyle = color
+    ctx.font = '11px monospace'
+    const label = `${det.class} ${det.score.toFixed(2)}`
+    const textY = y1 > 14 ? y1 - 4 : y2 + 13
+    const textW = ctx.measureText(label).width
+    ctx.fillRect(x1, textY - 11, textW + 6, 14)
+    ctx.fillStyle = '#07070f'
+    ctx.fillText(label, x1 + 3, textY)
+  }
+
+  document.getElementById('hint').textContent =
+    `Done — ${detections.length} detection(s). Adjust threshold or re-upload to retest.`
+}
+
+function populateList(detections) {
+  const listEl = document.getElementById('det-list')
+  const countEl = document.getElementById('det-count')
+  countEl.textContent = `(${detections.length})`
+
+  if (detections.length === 0) {
+    listEl.innerHTML = '<div class="hint">No detections above threshold</div>'
+    return
+  }
+
+  const sorted = [...detections].sort((a, b) => b.score - a.score)
+
+  listEl.innerHTML = sorted.map(det => {
+    const isPerson = det.class === 'person'
+    const usedByApp = isPerson && det.score > 0.5
+    const w = (det.box.x2 - det.box.x1).toFixed(0)
+    const h = (det.box.y2 - det.box.y1).toFixed(0)
+    const area = ((det.box.x2 - det.box.x1) * (det.box.y2 - det.box.y1))
+    const areaPct = ((area / (MODEL_SIZE * MODEL_SIZE)) * 100).toFixed(1)
+    return `
+      <div class="det-row ${usedByApp ? 'is-person' : ''}">
+        <div class="name">${det.class} — ${(det.score * 100).toFixed(1)}%${usedByApp ? ' ✓ used' : ''}</div>
+        <div class="meta">box (model space): [${det.box.x1.toFixed(0)}, ${det.box.y1.toFixed(0)}] → [${det.box.x2.toFixed(0)}, ${det.box.y2.toFixed(0)}]</div>
+        <div class="meta">size: ${w}×${h}px · ${areaPct}% of frame</div>
+      </div>
+    `
+  }).join('')
+}
+</script>
+</body>
+</html>
